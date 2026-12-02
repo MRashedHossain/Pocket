@@ -3,7 +3,7 @@ IMAGE_NAME ?= pocket-backend
 TAG        ?= latest
 IMAGE      := $(REGISTRY)/$(IMAGE_NAME):$(TAG)
 
-.PHONY: build push run
+.PHONY: build push run test vet
 
 build:
 	docker build -t $(IMAGE) .
@@ -13,3 +13,11 @@ push: build
 
 run:
 	go run cmd/server/main.go
+
+vet:
+	go vet ./...
+
+# Integration tests need Postgres: uses DATABASE_URL_TEST when set, otherwise
+# starts a throwaway postgres:16 container for the duration of the run.
+test: vet
+	./scripts/with-test-db.sh go test -count=1 ./...

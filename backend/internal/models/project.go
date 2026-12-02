@@ -61,7 +61,7 @@ func (c *Contribution) BeforeCreate(_ *gorm.DB) error {
 		c.ID = uuid.New().String()
 	}
 	if c.Kind == "" {
-		c.Kind = ContributionCredit
+		c.Kind = ContributionDebit
 	}
 	if c.Date.IsZero() {
 		c.Date = time.Now()

@@ -4,41 +4,41 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/MRashedHossain/pocket/internal/models"
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
 // sumAmount totals the `amount` column of tbl for a user within a half-open
 // [Start, End) date window. Range predicates (not TO_CHAR) so the
 // (user_id, date) index is used.
-func sumAmount(db *gorm.DB, tbl any, uid string, w dateWindow) int {
+func sumAmount(rd *reads, db *gorm.DB, tbl any, uid string, w dateWindow) int {
 	var total int64
-	db.Model(tbl).Select("COALESCE(SUM(amount), 0)").
-		Where("user_id = ? AND date >= ? AND date < ?", uid, w.Start, w.End).Scan(&total)
+	rd.check(db.Model(tbl).Select("COALESCE(SUM(amount), 0)").
+		Where("user_id = ? AND date >= ? AND date < ?", uid, w.Start, w.End).Scan(&total))
 	return int(total)
 }
 
-func windowIncome(db *gorm.DB, uid string, w dateWindow) int {
-	return sumAmount(db, &models.Income{}, uid, w)
+func windowIncome(rd *reads, db *gorm.DB, uid string, w dateWindow) int {
+	return sumAmount(rd, db, &models.Income{}, uid, w)
 }
 
-func windowExpense(db *gorm.DB, uid string, w dateWindow) int {
-	return sumAmount(db, &models.Expense{}, uid, w)
+func windowExpense(rd *reads, db *gorm.DB, uid string, w dateWindow) int {
+	return sumAmount(rd, db, &models.Expense{}, uid, w)
 }
 
 // outstandingByKind is what's still owed on a user's debts of one kind
 // (lent | borrowed) after partial payments: SUM(amount) - SUM(payments), floored
 // at zero. Settled debts net to zero here so they don't matter.
-func outstandingByKind(db *gorm.DB, userID, kind string) int {
+func outstandingByKind(rd *reads, db *gorm.DB, userID, kind string) int {
 	var amount, paid int64
-	db.Model(&models.Debt{}).
+	rd.check(db.Model(&models.Debt{}).
 		Where("user_id = ? AND kind = ?", userID, kind).
-		Select("COALESCE(SUM(amount), 0)").Scan(&amount)
-	db.Model(&models.Payment{}).
+		Select("COALESCE(SUM(amount), 0)").Scan(&amount))
+	rd.check(db.Model(&models.Payment{}).
 		Joins("JOIN debts ON debts.id = payments.debt_id").
 		Where("debts.user_id = ? AND debts.kind = ?", userID, kind).
-		Select("COALESCE(SUM(payments.amount), 0)").Scan(&paid)
+		Select("COALESCE(SUM(payments.amount), 0)").Scan(&paid))
 	if out := int(amount - paid); out > 0 {
 		return out
 	}
@@ -48,11 +48,11 @@ func outstandingByKind(db *gorm.DB, userID, kind string) int {
 // totalBalance is "what's actually in your pocket" all-time: money earned, minus
 // money spent, minus what you've lent out and not been paid back, plus what
 // you've borrowed and not repaid (that cash is in hand).
-func totalBalance(db *gorm.DB, userID string) int {
+func totalBalance(rd *reads, db *gorm.DB, userID string) int {
 	var inc, exp int64
-	db.Model(&models.Income{}).Select("COALESCE(SUM(amount), 0)").Where("user_id = ?", userID).Scan(&inc)
-	db.Model(&models.Expense{}).Select("COALESCE(SUM(amount), 0)").Where("user_id = ?", userID).Scan(&exp)
-	return int(inc-exp) - outstandingByKind(db, userID, "lent") + outstandingByKind(db, userID, "borrowed")
+	rd.check(db.Model(&models.Income{}).Select("COALESCE(SUM(amount), 0)").Where("user_id = ?", userID).Scan(&inc))
+	rd.check(db.Model(&models.Expense{}).Select("COALESCE(SUM(amount), 0)").Where("user_id = ?", userID).Scan(&exp))
+	return int(inc-exp) - outstandingByKind(rd, db, userID, "lent") + outstandingByKind(rd, db, userID, "borrowed")
 }
 
 func DashboardSummary(db *gorm.DB) gin.HandlerFunc {
@@ -63,11 +63,16 @@ func DashboardSummary(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 		uid := currentUser(c).ID
-		inc := windowIncome(db, uid, w)
-		exp := windowExpense(db, uid, w)
+		rd := &reads{}
+		inc := windowIncome(rd, db, uid, w)
+		exp := windowExpense(rd, db, uid, w)
+		balance := totalBalance(rd, db, uid)
+		if dbErr(c, rd.err) {
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"month": w.Start.Format("2006-01"), "date": dayParam(w), "label": w.Label, "isDay": w.IsDay,
-			"balance":     totalBalance(db, uid),
+			"balance":     balance,
 			"monthIncome": inc, "monthExpense": exp, "monthNet": inc - exp,
 		})
 	}
@@ -77,16 +82,23 @@ func DashboardTrend(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		months := 6
 		uid := currentUser(c).ID
-		today := time.Now()
+		rd := &reads{}
+		// Step back from the 1st: AddDate(0, -1, 0) on the 31st overflows
+		// (Dec 31 → "Nov 31" → Dec 1) and would repeat a month.
+		now := time.Now()
+		first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 		points := make([]gin.H, months)
 		for i := months - 1; i >= 0; i-- {
-			d := today.AddDate(0, -i, 0)
+			d := first.AddDate(0, -i, 0)
 			w, _ := monthWindow(d.Format("2006-01"))
 			points[months-1-i] = gin.H{
 				"month":   d.Format("2006-01"),
-				"income":  windowIncome(db, uid, w),
-				"expense": windowExpense(db, uid, w),
+				"income":  windowIncome(rd, db, uid, w),
+				"expense": windowExpense(rd, db, uid, w),
 			}
+		}
+		if dbErr(c, rd.err) {
+			return
 		}
 		c.JSON(http.StatusOK, gin.H{"points": points})
 	}
@@ -108,13 +120,14 @@ func Dashboard(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 		uid := currentUser(c).ID
+		rd := &reads{}
 
-		inc := windowIncome(db, uid, w)
-		exp := windowExpense(db, uid, w)
+		inc := windowIncome(rd, db, uid, w)
+		exp := windowExpense(rd, db, uid, w)
 
 		var incomeCount, expenseCount int64
-		db.Model(&models.Income{}).Where("user_id = ? AND date >= ? AND date < ?", uid, w.Start, w.End).Count(&incomeCount)
-		db.Model(&models.Expense{}).Where("user_id = ? AND date >= ? AND date < ?", uid, w.Start, w.End).Count(&expenseCount)
+		rd.check(db.Model(&models.Income{}).Where("user_id = ? AND date >= ? AND date < ?", uid, w.Start, w.End).Count(&incomeCount))
+		rd.check(db.Model(&models.Expense{}).Where("user_id = ? AND date >= ? AND date < ?", uid, w.Start, w.End).Count(&expenseCount))
 
 		savingsRate := 0
 		if inc > 0 {
@@ -129,9 +142,9 @@ func Dashboard(db *gorm.DB) gin.HandlerFunc {
 		// Expense by category — also reused below for budget "spent" so we don't
 		// fire one SUM per budget row.
 		var expCats []catRow
-		db.Model(&models.Expense{}).Select("category, SUM(amount) as total").
+		rd.check(db.Model(&models.Expense{}).Select("category, SUM(amount) as total").
 			Where("user_id = ? AND date >= ? AND date < ?", uid, w.Start, w.End).
-			Group("category").Scan(&expCats)
+			Group("category").Order("total DESC").Scan(&expCats))
 		spentByCat := make(map[string]int64, len(expCats))
 		expByCat := make([]gin.H, len(expCats))
 		for i, r := range expCats {
@@ -145,9 +158,9 @@ func Dashboard(db *gorm.DB) gin.HandlerFunc {
 
 		// Income by category
 		var incCats []catRow
-		db.Model(&models.Income{}).Select("category, SUM(amount) as total").
+		rd.check(db.Model(&models.Income{}).Select("category, SUM(amount) as total").
 			Where("user_id = ? AND date >= ? AND date < ?", uid, w.Start, w.End).
-			Group("category").Scan(&incCats)
+			Group("category").Order("total DESC").Scan(&incCats))
 		incByCat := make([]gin.H, len(incCats))
 		for i, r := range incCats {
 			pct := 0
@@ -161,7 +174,7 @@ func Dashboard(db *gorm.DB) gin.HandlerFunc {
 		// contains the selected window (spent is scoped to the window itself).
 		budgetMonth := w.Start.Format("2006-01")
 		var budgets []models.Budget
-		db.Where("user_id = ? AND month = ?", uid, budgetMonth).Find(&budgets)
+		rd.check(db.Where("user_id = ? AND month = ?", uid, budgetMonth).Order("category").Find(&budgets))
 		budgetStats := make([]gin.H, len(budgets))
 		for i, b := range budgets {
 			spent := spentByCat[b.Category]
@@ -171,14 +184,18 @@ func Dashboard(db *gorm.DB) gin.HandlerFunc {
 		// Debt stats — amounts are what's still outstanding (net of payments),
 		// matching how the pocket balance above is adjusted.
 		var openCount, settledCount int64
-		db.Model(&models.Debt{}).Where("user_id = ? AND settled = ?", uid, false).Count(&openCount)
-		db.Model(&models.Debt{}).Where("user_id = ? AND settled = ?", uid, true).Count(&settledCount)
-		totalLent := outstandingByKind(db, uid, "lent")
-		totalBorrowed := outstandingByKind(db, uid, "borrowed")
+		rd.check(db.Model(&models.Debt{}).Where("user_id = ? AND settled = ?", uid, false).Count(&openCount))
+		rd.check(db.Model(&models.Debt{}).Where("user_id = ? AND settled = ?", uid, true).Count(&settledCount))
+		totalLent := outstandingByKind(rd, db, uid, "lent")
+		totalBorrowed := outstandingByKind(rd, db, uid, "borrowed")
+		balance := totalBalance(rd, db, uid)
+		if dbErr(c, rd.err) {
+			return
+		}
 
 		payload := gin.H{
 			"month": budgetMonth, "date": dayParam(w), "label": w.Label, "isDay": w.IsDay,
-			"balance":     totalBalance(db, uid),
+			"balance":     balance,
 			"monthIncome": inc, "monthExpense": exp, "monthNet": inc - exp,
 			"expenseCount": expenseCount, "incomeCount": incomeCount,
 			"savingsRatePct":    savingsRate,

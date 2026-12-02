@@ -27,7 +27,7 @@ type Expense struct {
 	Date     time.Time `gorm:"type:date;not null" json:"date"`
 	Category string    `gorm:"not null" json:"category"`
 	Amount   int       `gorm:"not null" json:"amount"`
-	Note     string    `gorm:"default:'Unspecified'" json:"note"`
+	Note     string    `gorm:"not null;default:''" json:"note"`
 	Method   string    `json:"method"`
 }
 

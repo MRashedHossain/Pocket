@@ -5,15 +5,20 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/MRashedHossain/pocket/internal/cache"
 	"github.com/MRashedHossain/pocket/internal/models"
+	"github.com/gin-gonic/gin"
 )
 
 type cachedResponse struct {
 	contentType string
+	nextCursor  string // X-Next-Cursor of a paginated list
 	body        []byte
 }
+
+// nextCursorHeader mirrors handlers.NextCursorHeader (importing handlers
+// here would be a cycle).
+const nextCursorHeader = "X-Next-Cursor"
 
 // bodyCapture tees everything written to the response into a buffer so a
 // successful GET can be replayed from cache on the next request.
@@ -60,6 +65,9 @@ func ResponseCache(ttl time.Duration) gin.HandlerFunc {
 		key := user.ID + ":resp:" + c.Request.URL.RequestURI()
 		if v, hit := cache.Get(key); hit {
 			if r, ok := v.(cachedResponse); ok {
+				if r.nextCursor != "" {
+					c.Header(nextCursorHeader, r.nextCursor)
+				}
 				c.Data(http.StatusOK, r.contentType, r.body)
 				c.Abort()
 				return
@@ -73,6 +81,7 @@ func ResponseCache(ttl time.Duration) gin.HandlerFunc {
 		if !c.IsAborted() && c.Writer.Status() == http.StatusOK {
 			cache.Set(key, cachedResponse{
 				contentType: c.Writer.Header().Get("Content-Type"),
+				nextCursor:  c.Writer.Header().Get(nextCursorHeader),
 				body:        append([]byte(nil), cw.buf.Bytes()...),
 			}, ttl)
 		}

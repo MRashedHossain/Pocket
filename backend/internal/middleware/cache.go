@@ -1,9 +1,9 @@
 package middleware
 
 import (
-	"github.com/gin-gonic/gin"
 	"github.com/MRashedHossain/pocket/internal/cache"
 	"github.com/MRashedHossain/pocket/internal/models"
+	"github.com/gin-gonic/gin"
 )
 
 // CacheBust drops the current user's cached reads (dashboard, settings, category

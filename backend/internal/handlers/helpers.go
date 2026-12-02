@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/MRashedHossain/pocket/internal/models"
+	"github.com/gin-gonic/gin"
 )
 
 func errResp(c *gin.Context, status int, code, msg string) {
@@ -23,12 +23,6 @@ func validationErr(c *gin.Context, msg string) {
 func currentUser(c *gin.Context) *models.User {
 	u, _ := c.Get("user")
 	return u.(*models.User)
-}
-
-func currentToken(c *gin.Context) string {
-	t, _ := c.Get("token")
-	s, _ := t.(string)
-	return s
 }
 
 func fmtDate(t time.Time) string {

@@ -2,72 +2,92 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
+	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/MRashedHossain/pocket/internal/models"
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
 // ── Expense Categories ────────────────────────────────────────────────────────
 
+var _, _, deleteExpenseCategory = categoryHandlers("expense")
+
 func ListExpenseCategories(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var cats []models.ExpenseCategory
-		db.Where("user_id = ?", currentUser(c).ID).Find(&cats)
-		c.JSON(http.StatusOK, cats)
+		cats := []models.ExpenseCategory{}
+		if listCategories(c, db, "expense", &cats) {
+			c.JSON(http.StatusOK, cats)
+		}
 	}
 }
 
+// CreateExpenseCategory accepts an optional legacy `limit` besides the name.
 func CreateExpenseCategory(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var body struct {
 			Name  string `json:"name" binding:"required"`
 			Limit int    `json:"limit"`
 		}
-		if err := c.ShouldBindJSON(&body); err != nil {
-			validationErr(c, err.Error())
+		if !bindJSON(c, &body) {
 			return
 		}
-		cat := models.ExpenseCategory{UserID: currentUser(c).ID, Name: body.Name, Limit: body.Limit}
-		db.Create(&cat)
+		if body.Limit < 0 {
+			validationErr(c, "limit cannot be negative")
+			return
+		}
+		id, _, ok := createCategory(c, db, categoryKinds["expense"], body.Name)
+		if !ok {
+			return
+		}
+		var cat models.ExpenseCategory
+		if dbErr(c, db.Model(&models.ExpenseCategory{}).Where("id = ?", id).Update("limit", body.Limit).Error) ||
+			dbErr(c, db.First(&cat, "id = ?", id).Error) {
+			return
+		}
 		c.JSON(http.StatusCreated, cat)
 	}
 }
 
+// UpdateExpenseCategory renames the category (cascading to expenses and
+// budgets) and/or sets its legacy `limit`.
 func UpdateExpenseCategory(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var cat models.ExpenseCategory
-		if db.Where("id = ? AND user_id = ?", c.Param("id"), currentUser(c).ID).First(&cat).Error != nil {
-			notFound(c, "Category")
-			return
-		}
 		var body struct {
 			Name  *string `json:"name"`
 			Limit *int    `json:"limit"`
 		}
-		c.ShouldBindJSON(&body)
-		if body.Name != nil {
-			cat.Name = *body.Name
+		if !bindJSON(c, &body) {
+			return
+		}
+		uid, id := currentUser(c).ID, c.Param("id")
+		var cat models.ExpenseCategory
+		if err := db.Where("id = ? AND user_id = ?", id, uid).First(&cat).Error; err != nil {
+			notFound(c, "Category")
+			return
 		}
 		if body.Limit != nil {
-			cat.Limit = *body.Limit
+			if *body.Limit < 0 {
+				validationErr(c, "limit cannot be negative")
+				return
+			}
+			if dbErr(c, db.Model(&cat).Update("limit", *body.Limit).Error) {
+				return
+			}
 		}
-		db.Save(&cat)
+		if body.Name != nil {
+			name, ok := renameCategory(c, db, categoryKinds["expense"], id, *body.Name)
+			if !ok {
+				return
+			}
+			cat.Name = name
+		}
 		c.JSON(http.StatusOK, cat)
 	}
 }
 
-func DeleteExpenseCategory(db *gorm.DB) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var cat models.ExpenseCategory
-		if db.Where("id = ? AND user_id = ?", c.Param("id"), currentUser(c).ID).First(&cat).Error != nil {
-			notFound(c, "Category")
-			return
-		}
-		db.Delete(&cat)
-		c.Status(http.StatusNoContent)
-	}
-}
+func DeleteExpenseCategory(db *gorm.DB) gin.HandlerFunc { return deleteExpenseCategory(db) }
 
 // ── Expenses ──────────────────────────────────────────────────────────────────
 
@@ -88,20 +108,38 @@ func toExpenseOut(e models.Expense) expenseOut {
 	return expenseOut{ID: e.ID, Date: fmtDate(e.Date), Category: e.Category, Amount: e.Amount, Note: e.Note, Method: method}
 }
 
+// windowFilter narrows q to ?date=YYYY-MM-DD or ?month=YYYY-MM when given.
+// It returns false (after writing a 400) when a supplied value is malformed.
+func windowFilter(c *gin.Context, q *gorm.DB) (*gorm.DB, bool) {
+	if day := c.Query("date"); day != "" {
+		w, ok := dayWindow(day)
+		if !ok {
+			validationErr(c, "date must be YYYY-MM-DD")
+			return q, false
+		}
+		return q.Where("date >= ? AND date < ?", w.Start, w.End), true
+	}
+	if month := c.Query("month"); month != "" {
+		w, ok := monthWindow(month)
+		if !ok {
+			validationErr(c, "month must be YYYY-MM")
+			return q, false
+		}
+		return q.Where("date >= ? AND date < ?", w.Start, w.End), true
+	}
+	return q, true
+}
+
 func ListExpenses(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var expenses []models.Expense
-		q := db.Where("user_id = ?", currentUser(c).ID)
-		if day := c.Query("date"); day != "" {
-			if w, ok := dayWindow(day); ok {
-				q = q.Where("date >= ? AND date < ?", w.Start, w.End)
-			}
-		} else if month := c.Query("month"); month != "" {
-			if w, ok := monthWindow(month); ok {
-				q = q.Where("date >= ? AND date < ?", w.Start, w.End)
-			}
+		q, ok := windowFilter(c, db.Where("user_id = ?", currentUser(c).ID))
+		if !ok {
+			return
 		}
-		q.Order("date desc").Find(&expenses)
+		var expenses []models.Expense
+		if dbErr(c, q.Order("date desc").Find(&expenses).Error) {
+			return
+		}
 		out := make([]expenseOut, len(expenses))
 		for i, e := range expenses {
 			out[i] = toExpenseOut(e)
@@ -110,30 +148,81 @@ func ListExpenses(db *gorm.DB) gin.HandlerFunc {
 	}
 }
 
+// entryFields validates the fields shared by expenses and income. Pointers
+// that are nil (not sent) are left alone so the same check serves PATCH.
+type entryFields struct {
+	Date     *string `json:"date"`
+	Category *string `json:"category"`
+	Amount   *int    `json:"amount"`
+	Note     *string `json:"note"`
+}
+
+const maxNote = 200
+
+func (f entryFields) apply(date *time.Time, category *string, amount *int, note *string) string {
+	if f.Date != nil {
+		d, err := parseDate(*f.Date)
+		if err != nil {
+			return "date must be YYYY-MM-DD"
+		}
+		*date = d
+	}
+	if f.Category != nil {
+		name, msg := cleanName("category", *f.Category, maxCategoryName)
+		if msg != "" {
+			return msg
+		}
+		*category = name
+	}
+	if f.Amount != nil {
+		if *f.Amount <= 0 {
+			return "Amount must be greater than zero"
+		}
+		*amount = *f.Amount
+	}
+	if f.Note != nil {
+		n := strings.TrimSpace(*f.Note)
+		if len([]rune(n)) > maxNote {
+			return "note must be at most 200 characters"
+		}
+		*note = n
+	}
+	return ""
+}
+
+func (f entryFields) requireAll() string {
+	switch {
+	case f.Date == nil:
+		return "date is required"
+	case f.Category == nil:
+		return "category is required"
+	case f.Amount == nil:
+		return "amount is required"
+	}
+	return ""
+}
+
 func CreateExpense(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var body struct {
-			Date     string `json:"date" binding:"required"`
-			Category string `json:"category" binding:"required"`
-			Amount   int    `json:"amount" binding:"required"`
-			Note     string `json:"note"`
-			Method   string `json:"method"`
+			entryFields
+			Method string `json:"method"`
 		}
-		if err := c.ShouldBindJSON(&body); err != nil {
-			validationErr(c, err.Error())
+		if !bindJSON(c, &body) {
 			return
 		}
-		if body.Amount <= 0 {
-			validationErr(c, "Amount must be greater than zero")
+		e := models.Expense{UserID: currentUser(c).ID, Method: strings.TrimSpace(body.Method)}
+		if msg := body.requireAll(); msg != "" {
+			validationErr(c, msg)
 			return
 		}
-		date, err := parseDate(body.Date)
-		if err != nil {
-			validationErr(c, "Invalid date format, use YYYY-MM-DD")
+		if msg := body.apply(&e.Date, &e.Category, &e.Amount, &e.Note); msg != "" {
+			validationErr(c, msg)
 			return
 		}
-		e := models.Expense{UserID: currentUser(c).ID, Date: date, Category: body.Category, Amount: body.Amount, Note: body.Note, Method: body.Method}
-		db.Create(&e)
+		if dbErr(c, db.Create(&e).Error) {
+			return
+		}
 		c.JSON(http.StatusCreated, toExpenseOut(e))
 	}
 }
@@ -157,38 +246,22 @@ func UpdateExpense(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 		var body struct {
-			Date     *string `json:"date"`
-			Category *string `json:"category"`
-			Amount   *int    `json:"amount"`
-			Note     *string `json:"note"`
-			Method   *string `json:"method"`
+			entryFields
+			Method *string `json:"method"`
 		}
-		c.ShouldBindJSON(&body)
-		if body.Date != nil {
-			d, err := parseDate(*body.Date)
-			if err != nil {
-				validationErr(c, "Invalid date format")
-				return
-			}
-			e.Date = d
+		if !bindJSON(c, &body) {
+			return
 		}
-		if body.Category != nil {
-			e.Category = *body.Category
-		}
-		if body.Amount != nil {
-			if *body.Amount <= 0 {
-				validationErr(c, "Amount must be greater than zero")
-				return
-			}
-			e.Amount = *body.Amount
-		}
-		if body.Note != nil {
-			e.Note = *body.Note
+		if msg := body.apply(&e.Date, &e.Category, &e.Amount, &e.Note); msg != "" {
+			validationErr(c, msg)
+			return
 		}
 		if body.Method != nil {
-			e.Method = *body.Method
+			e.Method = strings.TrimSpace(*body.Method)
 		}
-		db.Save(&e)
+		if dbErr(c, db.Save(&e).Error) {
+			return
+		}
 		c.JSON(http.StatusOK, toExpenseOut(e))
 	}
 }
@@ -200,7 +273,9 @@ func DeleteExpense(db *gorm.DB) gin.HandlerFunc {
 			notFound(c, "Expense")
 			return
 		}
-		db.Delete(&e)
+		if dbErr(c, db.Delete(&e).Error) {
+			return
+		}
 		c.Status(http.StatusNoContent)
 	}
 }

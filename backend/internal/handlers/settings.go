@@ -2,54 +2,82 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
-	"github.com/gin-gonic/gin"
 	"github.com/MRashedHossain/pocket/internal/models"
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
-func getOrCreateSettings(db *gorm.DB, userID string) models.UserSettings {
+var densities = map[string]bool{"Comfortable": true, "Compact": true}
+
+func getOrCreateSettings(db *gorm.DB, userID string) (models.UserSettings, error) {
 	var s models.UserSettings
-	if db.Where("user_id = ?", userID).First(&s).Error != nil {
-		s = models.UserSettings{UserID: userID, CurrencySymbol: "৳", Density: "Comfortable", ShowTrend: true}
-		db.Create(&s)
-	}
-	return s
+	err := db.Where("user_id = ?", userID).
+		Attrs(models.UserSettings{CurrencySymbol: "৳", Density: "Comfortable", ShowTrend: true, AutoOpenAddExpense: true}).
+		FirstOrCreate(&s).Error
+	return s, err
 }
 
 func settingsPayload(s models.UserSettings) gin.H {
 	return gin.H{
-		"currencySymbol": s.CurrencySymbol,
-		"density":        s.Density,
-		"showTrend":      s.ShowTrend,
+		"currencySymbol":     s.CurrencySymbol,
+		"density":            s.Density,
+		"showTrend":          s.ShowTrend,
+		"autoOpenAddExpense": s.AutoOpenAddExpense,
 	}
 }
 
 func GetSettings(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.JSON(http.StatusOK, settingsPayload(getOrCreateSettings(db, currentUser(c).ID)))
+		s, err := getOrCreateSettings(db, currentUser(c).ID)
+		if dbErr(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, settingsPayload(s))
 	}
 }
 
 func UpdateSettings(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		s := getOrCreateSettings(db, currentUser(c).ID)
 		var body struct {
-			CurrencySymbol *string `json:"currencySymbol"`
-			Density        *string `json:"density"`
-			ShowTrend      *bool   `json:"showTrend"`
+			CurrencySymbol     *string `json:"currencySymbol"`
+			Density            *string `json:"density"`
+			ShowTrend          *bool   `json:"showTrend"`
+			AutoOpenAddExpense *bool   `json:"autoOpenAddExpense"`
 		}
-		c.ShouldBindJSON(&body)
+		if !bindJSON(c, &body) {
+			return
+		}
+		s, err := getOrCreateSettings(db, currentUser(c).ID)
+		if dbErr(c, err) {
+			return
+		}
 		if body.CurrencySymbol != nil {
-			s.CurrencySymbol = *body.CurrencySymbol
+			sym := strings.TrimSpace(*body.CurrencySymbol)
+			if sym == "" || utf8.RuneCountInString(sym) > 4 {
+				validationErr(c, "currencySymbol must be 1 to 4 characters")
+				return
+			}
+			s.CurrencySymbol = sym
 		}
 		if body.Density != nil {
+			if !densities[*body.Density] {
+				validationErr(c, "density must be one of: Comfortable, Compact")
+				return
+			}
 			s.Density = *body.Density
 		}
 		if body.ShowTrend != nil {
 			s.ShowTrend = *body.ShowTrend
 		}
-		db.Save(&s)
+		if body.AutoOpenAddExpense != nil {
+			s.AutoOpenAddExpense = *body.AutoOpenAddExpense
+		}
+		if dbErr(c, db.Save(&s).Error) {
+			return
+		}
 		c.JSON(http.StatusOK, settingsPayload(s))
 	}
 }
@@ -60,85 +88,56 @@ func CreateSettingsCategory(db *gorm.DB) gin.HandlerFunc {
 			Name string `json:"name" binding:"required"`
 			Kind string `json:"kind" binding:"required,oneof=income expense debt"`
 		}
-		if err := c.ShouldBindJSON(&body); err != nil {
-			validationErr(c, err.Error())
+		if !bindJSON(c, &body) {
 			return
 		}
-		uid := currentUser(c).ID
-		if body.Kind == "income" {
-			cat := models.IncomeCategory{UserID: uid, Name: body.Name}
-			db.Create(&cat)
-			c.JSON(http.StatusCreated, gin.H{"id": cat.ID, "name": cat.Name, "kind": "income"})
-		} else if body.Kind == "debt" {
-			cat := models.DebtCategory{UserID: uid, Name: body.Name}
-			db.Create(&cat)
-			c.JSON(http.StatusCreated, gin.H{"id": cat.ID, "name": cat.Name, "kind": "debt"})
-		} else {
-			cat := models.ExpenseCategory{UserID: uid, Name: body.Name, Limit: 0}
-			db.Create(&cat)
-			c.JSON(http.StatusCreated, gin.H{"id": cat.ID, "name": cat.Name, "kind": "expense"})
+		if id, name, ok := createCategory(c, db, categoryKinds[body.Kind], body.Name); ok {
+			c.JSON(http.StatusCreated, gin.H{"id": id, "name": name, "kind": body.Kind})
 		}
 	}
+}
+
+// settingsCategoryKind resolves which table a category id belongs to, writing
+// a 404 when it is not one of the caller's categories.
+func settingsCategoryKind(c *gin.Context, db *gorm.DB) (categoryKind, bool) {
+	k, found, err := kindOfCategory(db, currentUser(c).ID, c.Param("id"))
+	if dbErr(c, err) {
+		return k, false
+	}
+	if !found {
+		notFound(c, "Category")
+		return k, false
+	}
+	return k, true
 }
 
 func RenameSettingsCategory(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		uid := currentUser(c).ID
-		id := c.Param("id")
 		var body struct {
 			Name string `json:"name" binding:"required"`
 		}
-		if err := c.ShouldBindJSON(&body); err != nil {
-			validationErr(c, err.Error())
+		if !bindJSON(c, &body) {
 			return
 		}
-		var inc models.IncomeCategory
-		if db.Where("id = ? AND user_id = ?", id, uid).First(&inc).Error == nil {
-			inc.Name = body.Name
-			db.Save(&inc)
-			c.JSON(http.StatusOK, gin.H{"id": inc.ID, "name": inc.Name, "kind": "income"})
+		k, ok := settingsCategoryKind(c, db)
+		if !ok {
 			return
 		}
-		var exp models.ExpenseCategory
-		if db.Where("id = ? AND user_id = ?", id, uid).First(&exp).Error == nil {
-			exp.Name = body.Name
-			db.Save(&exp)
-			c.JSON(http.StatusOK, gin.H{"id": exp.ID, "name": exp.Name, "kind": "expense"})
-			return
+		if name, ok := renameCategory(c, db, k, c.Param("id"), body.Name); ok {
+			c.JSON(http.StatusOK, gin.H{"id": c.Param("id"), "name": name, "kind": k.Kind})
 		}
-		var dbt models.DebtCategory
-		if db.Where("id = ? AND user_id = ?", id, uid).First(&dbt).Error == nil {
-			dbt.Name = body.Name
-			db.Save(&dbt)
-			c.JSON(http.StatusOK, gin.H{"id": dbt.ID, "name": dbt.Name, "kind": "debt"})
-			return
-		}
-		notFound(c, "Category")
 	}
 }
 
+// DeleteSettingsCategory deletes a category; see deleteCategory for ?moveTo.
 func DeleteSettingsCategory(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		uid := currentUser(c).ID
-		id := c.Param("id")
-		var inc models.IncomeCategory
-		if db.Where("id = ? AND user_id = ?", id, uid).First(&inc).Error == nil {
-			db.Delete(&inc)
-			c.Status(http.StatusNoContent)
+		k, ok := settingsCategoryKind(c, db)
+		if !ok {
 			return
 		}
-		var exp models.ExpenseCategory
-		if db.Where("id = ? AND user_id = ?", id, uid).First(&exp).Error == nil {
-			db.Delete(&exp)
+		if deleteCategory(c, db, k, c.Param("id")) {
 			c.Status(http.StatusNoContent)
-			return
 		}
-		var dbt models.DebtCategory
-		if db.Where("id = ? AND user_id = ?", id, uid).First(&dbt).Error == nil {
-			db.Delete(&dbt)
-			c.Status(http.StatusNoContent)
-			return
-		}
-		notFound(c, "Category")
 	}
 }
