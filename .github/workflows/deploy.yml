@@ -76,8 +76,12 @@ jobs:
 
             sudo mkdir -p "$APP_DIR/web"
 
-            # Back up the currently running binary.
-            [ -f "$APP_DIR/pocket" ] && sudo cp -a "$APP_DIR/pocket" "$APP_DIR/pocket.bak"
+            # Back up the current binary, but only while it is running: after a
+            # failed deploy the binary on disk is the broken one, and copying it
+            # would overwrite the last good backup.
+            if [ -f "$APP_DIR/pocket" ] && sudo systemctl is-active --quiet pocket; then
+              sudo cp -a "$APP_DIR/pocket" "$APP_DIR/pocket.bak"
+            fi
 
             # New binary.
             sudo install -m 0755 "$SRC/pocket" "$APP_DIR/pocket"
