@@ -13,10 +13,10 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # ── Build the Go binary ──────────────────────────────────────────────
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.25'
           cache: true
@@ -29,7 +29,7 @@ jobs:
             go build -trimpath -ldflags="-s -w" -o ../pocket ./cmd/server
 
       # ── Build the SPA ────────────────────────────────────────────────────
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '20'
           cache: npm
@@ -64,6 +64,7 @@ jobs:
           username: ${{ secrets.VM_USER }}
           key: ${{ secrets.VM_SSH_KEY }}
           port: ${{ secrets.VM_SSH_PORT || 22 }}
+          envs: GITHUB_REF_NAME
           script: |
             set -euo pipefail
 
@@ -94,10 +95,10 @@ jobs:
             sleep 3
 
             echo "=== Service status ==="
-            sudo systemctl status pocket --no-pager -l | head -20
+            sudo systemctl status pocket --no-pager -l | head -20 || true
 
             echo "=== Last 30 log lines ==="
-            sudo journalctl -u pocket -n 30 --no-pager
+            sudo journalctl -u pocket -n 30 --no-pager || true
 
             echo "=== Health check ==="
             curl -sf --retry 5 --retry-delay 2 --retry-connrefused -w '\n' localhost:8011/api/v1/healthz \
