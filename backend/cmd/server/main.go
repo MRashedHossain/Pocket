@@ -12,6 +12,8 @@ import (
 
 	"github.com/MRashedHossain/pocket/internal/config"
 	"github.com/MRashedHossain/pocket/internal/db"
+	"github.com/MRashedHossain/pocket/internal/mail"
+	"github.com/MRashedHossain/pocket/internal/notify"
 	"github.com/MRashedHossain/pocket/internal/server"
 	"github.com/joho/godotenv"
 )
@@ -28,9 +30,19 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		fatal("invalid configuration", err)
 	}
+	if cfg.SMTPURL != "" {
+		m, err := mail.Parse(cfg.SMTPURL) // checked by Validate
+		if err != nil {
+			fatal("invalid SMTP_URL", err)
+		}
+		cfg.Mailer = m
+	}
 	database, err := db.Connect(cfg.DatabaseURL)
 	if err != nil {
 		fatal("database setup failed", err)
+	}
+	if err := db.EnsureAdmins(database, cfg.AdminEmails); err != nil {
+		fatal("admin setup failed", err)
 	}
 
 	srv := &http.Server{
@@ -46,6 +58,38 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// Background jobs get their own context: they stop after the HTTP server
+	// has drained, before the database pool closes.
+	jobsCtx, cancelJobs := context.WithCancel(context.Background())
+	var jobsDone <-chan struct{}
+	if cfg.NotifyDailyAt != "off" {
+		loc, _ := time.LoadLocation(cfg.AppTimezone) // checked by Validate
+		jobsDone = notify.StartDaily(jobsCtx, database, cfg.NotifyDailyAt, loc)
+	}
+	notify.SetJobsContext(jobsCtx)
+	notify.ResumeAnnouncements(database, cfg.ActiveDays)
+	waits := []<-chan struct{}{notify.StartMetrics(jobsCtx, time.Hour)}
+	if cfg.PushEnabled() {
+		wp := notify.NewWebPush(database, notify.WebPushConfig{
+			PublicKey: cfg.VAPIDPublicKey, PrivateKey: cfg.VAPIDPrivateKey, Subject: cfg.VAPIDSubject,
+		})
+		notify.SetDeliverer(wp)
+		waits = append(waits, wp.Start(jobsCtx))
+		slog.Info("web push enabled")
+	} else {
+		slog.Info("web push off (no VAPID keys); notifications stay in-app")
+	}
+	stopJobs := func() {
+		cancelJobs()
+		if jobsDone != nil {
+			<-jobsDone
+		}
+		for _, w := range waits {
+			<-w
+		}
+		notify.WaitJobs()
+	}
 
 	errc := make(chan error, 1)
 	go func() {
@@ -67,6 +111,7 @@ func main() {
 			slog.Error("graceful shutdown timed out", "err", err)
 		}
 	}
+	stopJobs()
 	if sqlDB, err := database.DB(); err == nil {
 		_ = sqlDB.Close()
 	}

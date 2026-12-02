@@ -1,7 +1,9 @@
 import { useState, Suspense } from 'react'
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
 import ErrorBoundary from './ErrorBoundary'
-import Sidebar from './Sidebar'
+import Sidebar, { adminIcon, bellIcon, bellLabel } from './Sidebar'
+import NotificationsPanel from './NotificationsPanel'
+import { useUnreadCount } from '../lib/useNotifications'
 import Modal from './Modal'
 import { useAuth } from '../contexts/AuthContext'
 import { SettingsProvider } from '../contexts/SettingsContext'
@@ -35,13 +37,17 @@ const moreLinks = [
 
 export default function Layout() {
   const [moreOpen, setMoreOpen] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
+  const unread = useUnreadCount()
+  const openNotifications = () => { setMoreOpen(false); setNotifOpen(true) }
+  const closeNotifications = () => { setNotifOpen(false); unread.refresh() }
   const { user, logout } = useAuth()
   const { pathname } = useLocation()
 
   return (
     <SettingsProvider>
     <div className="app-shell">
-      <Sidebar />
+      <Sidebar unread={unread.count} onOpenNotifications={openNotifications} />
       <main className="main-area">
         <div className="page-pad">
           <ErrorBoundary key={pathname}>
@@ -66,11 +72,17 @@ export default function Layout() {
           </NavLink>
         ))}
         <button type="button" className={`bottom-nav-item${moreOpen ? ' active' : ''}`} onClick={() => setMoreOpen(true)}
-          aria-haspopup="dialog" aria-expanded={moreOpen} aria-controls={moreOpen ? 'more-sheet' : undefined}>
-          {icons.more}
+          aria-haspopup="dialog" aria-expanded={moreOpen} aria-controls={moreOpen ? 'more-sheet' : undefined}
+          aria-label={unread.count > 0 ? `More, ${unread.count} unread notifications` : undefined}>
+          <span className="bell-wrap">
+            {icons.more}
+            {unread.count > 0 && <span className="notif-badge notif-dot" aria-hidden="true">{unread.count > 99 ? '99+' : unread.count}</span>}
+          </span>
           More
         </button>
       </nav>
+
+      {notifOpen && <NotificationsPanel onClose={closeNotifications} onCountChange={unread.set} />}
 
       {moreOpen && (
         <Modal id="more-sheet" label="More" onClose={() => setMoreOpen(false)} overlayClassName="more-sheet-overlay" className="more-sheet">
@@ -83,7 +95,14 @@ export default function Layout() {
             </span>
           </div>
           <div className="more-sheet-grid">
-            {moreLinks.map(({ to, label, icon }) => (
+            <button type="button" className="more-sheet-item" onClick={openNotifications} aria-label={bellLabel(unread.count)}>
+              <span className="bell-wrap">
+                {bellIcon}
+                {unread.count > 0 && <span className="notif-badge notif-dot" aria-hidden="true">{unread.count > 99 ? '99+' : unread.count}</span>}
+              </span>
+              Notifications
+            </button>
+            {[...moreLinks, ...(user?.role === 'admin' ? [{ to: '/admin', label: 'Admin', icon: adminIcon }] : [])].map(({ to, label, icon }) => (
               <NavLink key={to} to={to} onClick={() => setMoreOpen(false)} className="more-sheet-item"
                 style={({ isActive }) => (isActive ? { borderColor: '#7b5cf0', color: '#7b5cf0' } : undefined)}>
                 {icon}

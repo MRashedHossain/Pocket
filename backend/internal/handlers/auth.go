@@ -32,6 +32,16 @@ type userOut struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
+	// Role is "user" or "admin"; the web app shows admin pages to admins.
+	Role string `json:"role"`
+}
+
+func toUserOut(u *models.User) userOut {
+	role := u.Role
+	if role == "" {
+		role = models.RoleUser
+	}
+	return userOut{ID: u.ID, Name: u.Name, Email: u.Email, Role: role}
 }
 
 // Register creates an account, its settings row and the default categories
@@ -76,7 +86,7 @@ func Register(db *gorm.DB, secret string, expMins int) gin.HandlerFunc {
 			if err := tx.Create(&user).Error; err != nil {
 				return err
 			}
-			settings := models.UserSettings{UserID: user.ID, CurrencySymbol: "৳", Density: "Comfortable", ShowTrend: true, AutoOpenAddExpense: true}
+			settings := models.UserSettings{UserID: user.ID, CurrencySymbol: "৳", Density: "Comfortable", ShowTrend: true, AutoOpenAddExpense: true, NotifyBudget: true, NotifyIOU: true}
 			if err := tx.Create(&settings).Error; err != nil {
 				return err
 			}
@@ -95,7 +105,7 @@ func Register(db *gorm.DB, secret string, expMins int) gin.HandlerFunc {
 			errResp(c, http.StatusInternalServerError, "server_error", "Could not issue token")
 			return
 		}
-		c.JSON(http.StatusCreated, authOut{Token: token, User: userOut{ID: user.ID, Name: user.Name, Email: user.Email}})
+		c.JSON(http.StatusCreated, authOut{Token: token, User: toUserOut(&user)})
 	}
 }
 
@@ -103,6 +113,12 @@ var (
 	dummyHashOnce sync.Once
 	dummyHash     []byte
 )
+
+// hashPassword is the bcrypt hash stored for a new password.
+func hashPassword(pw string) (string, error) {
+	h, err := bcrypt.GenerateFromPassword([]byte(pw), BcryptCost)
+	return string(h), err
+}
 
 // compareWithDummy spends the same bcrypt time as a real check, so a login
 // for an unknown email can't be told apart from a wrong password by timing.
@@ -138,13 +154,19 @@ func Login(db *gorm.DB, secret string, expMins int) gin.HandlerFunc {
 			errResp(c, http.StatusUnauthorized, "unauthorized", "Invalid credentials")
 			return
 		}
+		// Checked only after the password, so the response doesn't tell a
+		// stranger which emails belong to blocked accounts.
+		if user.IsBlocked() {
+			middleware.Blocked(c)
+			return
+		}
 
 		token, err := makeToken(&user, secret, expMins)
 		if err != nil {
 			errResp(c, http.StatusInternalServerError, "server_error", "Could not issue token")
 			return
 		}
-		c.JSON(http.StatusOK, authOut{Token: token, User: userOut{ID: user.ID, Name: user.Name, Email: user.Email}})
+		c.JSON(http.StatusOK, authOut{Token: token, User: toUserOut(&user)})
 	}
 }
 
@@ -159,8 +181,17 @@ func bumpTokenVersion(db *gorm.DB, userID string) error {
 // Logout signs the user out everywhere: their token_version moves on, so
 // every token issued before (this device's and any other's) stops working,
 // on every server and after restarts.
+// An optional body {"endpoint": …} also removes this device's push
+// subscription, so a signed-out device gets no more notifications.
 func Logout(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		var body struct {
+			Endpoint string `json:"endpoint"`
+		}
+		_ = c.ShouldBindJSON(&body) // the body is optional
+		if dbErr(c, forgetDevice(db, currentUser(c).ID, body.Endpoint)) {
+			return
+		}
 		if dbErr(c, bumpTokenVersion(db, currentUser(c).ID)) {
 			return
 		}
@@ -183,7 +214,7 @@ func GetMe(secret string, expMins int) gin.HandlerFunc {
 			errResp(c, http.StatusInternalServerError, "server_error", "Could not issue token")
 			return
 		}
-		c.JSON(http.StatusOK, meOut{userOut: userOut{ID: u.ID, Name: u.Name, Email: u.Email}, Token: token})
+		c.JSON(http.StatusOK, meOut{userOut: toUserOut(u), Token: token})
 	}
 }
 
@@ -263,7 +294,7 @@ func UpdateMe(db *gorm.DB, secret string, expMins int) gin.HandlerFunc {
 			errResp(c, http.StatusInternalServerError, "server_error", "Could not issue token")
 			return
 		}
-		c.JSON(http.StatusOK, authOut{Token: token, User: userOut{ID: user.ID, Name: user.Name, Email: user.Email}})
+		c.JSON(http.StatusOK, authOut{Token: token, User: toUserOut(&user)})
 	}
 }
 

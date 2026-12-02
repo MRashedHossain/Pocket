@@ -103,6 +103,45 @@ describe('401 handling', () => {
     expect(assign).toHaveBeenCalledWith('/login')
   })
 
+  it('signs a blocked account out to /login?blocked=1', async () => {
+    api.defaults.adapter = async config => {
+      const err = new Error('Forbidden')
+      err.config = config
+      err.response = { status: 403, data: { error: { code: 'account_blocked', message: 'blocked' } }, config }
+      throw err
+    }
+    localStorage.setItem('token', 'blocked-user')
+    await expect(api.get('/expenses')).rejects.toMatchObject({ response: { status: 403 } })
+    expect(localStorage.getItem('token')).toBeNull()
+    expect(assign).toHaveBeenCalledWith('/login?blocked=1')
+  })
+
+  it('leaves other 403s alone', async () => {
+    api.defaults.adapter = async config => {
+      const err = new Error('Forbidden')
+      err.config = config
+      err.response = { status: 403, data: { error: { code: 'forbidden' } }, config }
+      throw err
+    }
+    localStorage.setItem('token', 'keep')
+    await expect(api.get('/expenses')).rejects.toBeTruthy()
+    expect(localStorage.getItem('token')).toBe('keep')
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('never caches notifications or admin data', async () => {
+    const calls = []
+    api.defaults.adapter = async config => {
+      calls.push(config.url)
+      return { data: { count: calls.length }, status: 200, statusText: 'OK', headers: {}, config }
+    }
+    for (const url of ['/notifications/unread-count', '/notifications', '/admin/stats']) {
+      await api.get(url)
+      await api.get(url)
+    }
+    expect(calls).toHaveLength(6)
+  })
+
   it('does not redirect when already on /login', async () => {
     vi.stubGlobal('location', { ...window.location, pathname: '/login', assign })
     await expect(api.get('/auth/me')).rejects.toBeTruthy()

@@ -37,7 +37,7 @@ Derived from the UI/UX design in `references/design/`.
   user is wiped on that user's next successful write, so you always see your own
   changes immediately; the TTL only bounds staleness for data changed by others
   (e.g. shared projects). The web client additionally caches `GET`s (except
-  `/auth/*`) for 45 s and clears that on any write it makes. Worst case, a change
+  `/auth/*`, `/notifications*` and `/admin/*`) for 45 s and clears that on any write it makes. Worst case, a change
   made on another device or by another project member shows up after 75 s
   (45 s client + 30 s server) unless the page is reloaded.
 - Errors:
@@ -53,12 +53,17 @@ Derived from the UI/UX design in `references/design/`.
 - A database failure is `500 server_error`. A write never answers `201`/`200` unless it was stored.
 - Standard status codes: `200` OK, `201` Created, `204` No Content, `400` validation,
   `401` unauthenticated, `403` forbidden, `404` not found, `409` conflict, `429` too many requests.
+- Blocked accounts: once an admin blocks a user, every authenticated request
+  (and `POST /auth/login` with the right password) answers
+  `403 {"error":{"code":"account_blocked","message":"This account has been blocked. Contact support if you think this is a mistake."}}`.
+  The web client signs out and shows the message on the login page.
 - Rate limits (token bucket, per minute; `0` disables):
 
 | Limit | Scope | Env var | Default |
 |---|---|---|---|
 | `POST /auth/register`, `POST /auth/login` | per client IP | `AUTH_RATE_PER_IP` | 20 |
 | `POST /auth/login` | per email (any IP) | `LOGIN_RATE_PER_EMAIL` | 5 |
+| `/admin/*` | per admin user | `ADMIN_RATE_PER_MIN` | 120 |
 
   Over the limit: `429` with a `Retry-After` header (seconds) and
   `{"error":{"code":"rate_limited",…}}`. The client IP honours `X-Forwarded-For`
@@ -125,8 +130,10 @@ Returns the current user profile and a fresh token (sliding session). Clients
 should store the new token, so an app opened at least once a day stays signed in.
 Not cached.
 ```json
-{ "id": "u1", "name": "Nayeem Hasan", "email": "n.hasan@pocket.app", "token": "<jwt>" }
+{ "id": "u1", "name": "Nayeem Hasan", "email": "n.hasan@pocket.app", "role": "user", "token": "<jwt>" }
 ```
+`role` is `user` or `admin` (also in the `user` object of login, register and `PATCH /auth/me`). Admins are the accounts whose email is listed in
+`ADMIN_EMAILS` (applied at server start-up; see [Admin](#admin)).
 
 ### `PATCH /auth/me`
 Update profile fields. Body (all fields optional):
@@ -144,6 +151,25 @@ still works. A name or email change signs nobody out.
 ```json
 { "token": "<jwt>", "user": { "id": "…", "name": "Nayeem H.", "email": "new@ledger.bd" } }
 ```
+
+### Password reset links
+
+An admin makes a one-time link (see [Admin](#admin)) and passes it to the
+user. Both endpoints are public and share the per-IP limit of
+`POST /auth/login` (`AUTH_RATE_PER_IP`).
+
+#### `GET /auth/reset-password/{token}`
+`200 {"valid": true, "email": "n•••@pocket.app"}` (email masked), or
+`200 {"valid": false, "email": ""}` for a link that is unknown, used, replaced,
+expired, or for a blocked account. `Cache-Control: no-store`.
+
+#### `POST /auth/reset-password`
+```json
+{ "token": "<from the link>", "password": "at least 6 characters" }
+```
+`204` sets the new password, uses up the link and ends every session (all
+earlier tokens get `401`). Any unusable link gets the same
+`400 {"error":{"code":"invalid_token",…}}`.
 
 ### `GET /healthz`
 No auth. Pings the database (2 s timeout): `200 {"status":"ok"}`, or
@@ -574,11 +600,16 @@ must be an existing member of the project (on create and update).
 
 `Settings`
 ```json
-{ "currencySymbol": "৳", "density": "Comfortable", "showTrend": true, "autoOpenAddExpense": true }
+{ "currencySymbol": "৳", "density": "Comfortable", "showTrend": true, "autoOpenAddExpense": true,
+  "notifyBudget": true, "notifyIou": true, "pushSystem": false }
 ```
 `currencySymbol` — 1 to 4 characters. `density` — `Comfortable` or `Compact`.
 `showTrend` — show the 6-month chart on the dashboard. `autoOpenAddExpense` —
 open "Log an expense" when the app is opened or reloaded on the dashboard.
+`notifyBudget` — budget alerts (see [Notifications](#notifications)).
+`notifyIou` — IOU due / overdue reminders.
+`pushSystem` — also send budget and IOU alerts to the user's devices by Web
+Push (admin messages are always pushed to subscribed devices).
 
 | Method | Path | Description |
 |---|---|---|
@@ -607,6 +638,176 @@ Rules:
   `?moveTo=<id of another category of the same kind>` to move those entries
   first (budgets that would collide with the target's month are dropped).
   An unknown or other-kind `moveTo` is `400`.
+
+---
+
+## Notifications
+
+In-app messages for the signed-in user. Never cached (`Cache-Control: no-store`);
+the web app polls `GET /notifications/unread-count` every 60 s while the tab is visible.
+
+`Notification`
+```json
+{ "id": "n1", "kind": "budget_near", "title": "Food budget is almost used",
+  "body": "You've spent ৳950 of your ৳1,000 Food budget for December 2026 (95%).",
+  "link": "/budgets", "source": "system", "createdAt": "2026-12-02T09:00:00Z", "readAt": null }
+```
+`kind` — `budget_near`, `budget_over`, `iou_due`, `iou_overdue`, `admin`.
+`source` — `system` or `admin`. `link` — an app path or `null`.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/notifications[?unread=1]` | Newest first; cursor-paginated like other lists |
+| GET | `/notifications/unread-count` | `{ "count": 3 }` |
+| POST | `/notifications/{id}/read` | `204`; idempotent. `404` if not yours |
+| POST | `/notifications/read-all` | `204` |
+| DELETE | `/notifications/{id}` | `204`; `404` if not yours |
+
+What raises them:
+- **Budgets** — saving an expense (create or edit) checks that category's budget
+  for that month: `budget_near` at 90 % used, `budget_over` past 100 %. Each fires
+  once per category and month. Off when `notifyBudget` is false.
+- **IOUs** — a daily job at `NOTIFY_DAILY_AT` (default `09:00`, `off` disables) in
+  `APP_TIMEZONE` (default `Asia/Dhaka`) raises `iou_due` for open IOUs due
+  tomorrow and `iou_overdue` for open IOUs past their due date, once per IOU and
+  due date. It also runs once at start-up. Off when `notifyIou` is false; blocked
+  users get none.
+- **Admins** — a message to one user or an announcement to every active user
+  (see [Admin](#admin)). `source` is `admin`; the web app labels them
+  "From Pocket".
+- Retention: the daily job deletes read notifications older than 90 days and any
+  notification older than a year.
+
+### Web Push
+
+Optional, per device. Off unless the server has `VAPID_PUBLIC_KEY`,
+`VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (`make vapid` makes a key pair). The
+bell stays the source of truth; push is best effort (a bounded queue of 1000,
+drops logged), with a 24 h TTL. Subscriptions the push service reports gone
+(404 / 410) are deleted.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/push/public-key` | `{ "enabled": true, "key": "<VAPID public key>" }` |
+| POST | `/push/subscriptions` | Body = the browser's `PushSubscription.toJSON()`: `{ "endpoint": "https://…", "keys": { "p256dh": "…", "auth": "…" } }`. Upsert by endpoint. `204`; `409 push_disabled` without keys |
+| DELETE | `/push/subscriptions` | Body `{ "endpoint": "…" }`. `204`, idempotent; only your own |
+
+`POST /auth/logout` also accepts `{ "endpoint": "…" }` and removes that device's
+subscription. The push payload is `{ "id", "title", "body", "link" }`; the
+service worker shows it and opens `link` on click.
+
+---
+
+## Admin
+
+Admin routes answer `404 not_found` to anyone who is not an admin, so they
+don't reveal that they exist. Admins are set by `ADMIN_EMAILS`
+(comma-separated). At start-up each listed account that exists is promoted and
+the change is written to the `admin_audit` table. Removing an email from the
+list does **not** demote; to demote:
+```sql
+UPDATE users SET role = 'user' WHERE email = 'someone@example.com';
+```
+Admins never see financial data (expenses, income, budgets, IOUs, projects).
+
+Every admin action (block, unblock, reset link, message, announcement) is
+written to the `admin_audit` table in the same transaction as the change.
+See also [docs/ADMIN.md](ADMIN.md).
+
+### `GET /admin/config`
+`{ "mail": true, "push": false }` — whether this server can email reset links
+(`SMTP_URL`) and send Web Push (VAPID keys).
+
+### `GET /admin/admins`
+`[{ "id", "name", "email" }]` — every admin, for the audit filter.
+
+### `GET /admin/stats`
+```json
+{ "totalUsers": 120, "activeUsers": 87, "blockedUsers": 2, "newThisWeek": 9 }
+```
+Active means not blocked and seen in the last `ACTIVE_DAYS` days (default 30).
+"Seen" is updated by any authenticated request, at most once every 5 minutes.
+Kept for 60 s when `CACHE_TTL_SECONDS` > 0; block, unblock and reset clear it.
+
+### `GET /admin/users?status=&q=&limit=&cursor=`
+`status`: `active` (default), `inactive` (not blocked, not seen within
+`ACTIVE_DAYS`), `blocked` or `all`; anything else is `400`. `q` matches name or
+email, case-insensitive and literally (`%` and `_` are not wildcards); 1
+character is `400`. Sorted by last seen, newest first, never-seen users last.
+Cursor-paginated like other lists (default 50, max 200).
+
+`AdminUser`
+```json
+{ "id": "u1", "name": "Nayeem Hasan", "email": "n.hasan@pocket.app", "role": "user",
+  "status": "active", "createdAt": "2026-11-01T08:00:00Z", "lastSeenAt": "2026-12-02T09:10:00Z",
+  "blocked": false, "blockedAt": null, "blockedReason": "", "entryCount": 214, "resetPending": false }
+```
+`entryCount` is the number of expenses plus income entries (a count, never an
+amount). `resetPending` is true while an unused, unexpired reset link exists.
+
+### `GET /admin/users/{id}`
+An `AdminUser` plus `audit`: the last 20 admin actions on the account, newest first:
+```json
+"audit": [{ "action": "block", "adminName": "Root", "detail": { "reason": "Fraud" }, "createdAt": "…" }]
+```
+`adminName` is `null` for actions the system took (e.g. `ADMIN_EMAILS`).
+
+### `POST /admin/users/{id}/block`
+Body `{ "reason": "…" }` (required, 1–200 characters). Signs the user out
+everywhere at once: every token gets `403 account_blocked`, and login too.
+Returns the updated `AdminUser`. Blocking a blocked user changes nothing
+(`200`). Blocking yourself or another admin is `409`; an unknown id `404`.
+
+### `POST /admin/users/{id}/unblock`
+Clears the block and returns the `AdminUser`. Earlier sessions stay ended:
+the user signs in again. Idempotent.
+
+### `POST /admin/users/{id}/reset-password`
+Optional body `{ "delivery": "copy" | "email" }` (default `copy`).
+
+`copy`: `201 { "resetUrl": "/reset-password/<token>", "expiresAt": "…" }`. The
+link works once, for 24 hours; making a new one cancels the user's earlier
+unused links. The token is shown only in this response: the server keeps its
+sha256, and the audit row does not contain it. With `PUBLIC_URL` set,
+`resetUrl` is absolute (`https://pocket.example.com/reset-password/<token>`).
+
+`email` (needs `SMTP_URL`, else `409 mail_disabled`): the link is mailed to the
+account's address and **not** returned:
+`201 { "emailed": true, "sentTo": "n•••@pocket.app", "expiresAt": "…" }`. If the
+mail server refuses, the link is withdrawn and the answer is `502 mail_failed`.
+
+### `POST /admin/users/{id}/notifications`
+Body `{ "title": "…", "body": "…", "link": "/settings" }` (title 1–120, body
+1–1000 characters; `link` optional, an app path). Stores a `kind: admin`
+notification for that user, pushes it to their devices, and audits it with the
+title. `201` with the `Notification`. A blocked user is `409`. Each admin may
+send `ADMIN_NOTIFY_PER_MIN` (30) a minute and `ADMIN_NOTIFY_PER_DAY` (300) a day
+(counted from the audit log); over either is `429` with `Retry-After`.
+
+### `GET /admin/audit?adminId=&action=&limit=&cursor=`
+Every admin action, newest first, cursor-paginated. `action` is one of `block`,
+`unblock`, `reset_password`, `notify`, `grant_admin`, `announce`.
+```json
+[{ "id": "a1", "action": "block", "adminId": "u9", "adminName": "Root",
+   "targetId": "u1", "targetName": "Nayeem Hasan", "targetEmail": "n.hasan@pocket.app",
+   "detail": { "reason": "Fraud" }, "createdAt": "…" }]
+```
+`adminName` is `null` for the system (`ADMIN_EMAILS`); announcements have no target.
+
+### Announcements
+`POST /admin/announcements` with `{ "title", "body", "link"? }` queues one admin
+message to every user active right now (`ACTIVE_DAYS`) and returns `202` with
+the `Announcement`. A background job sends it in batches of 500 with a short
+pause between them (so the push services aren't flooded), recording progress;
+a shutdown mid-way resumes on the next start without duplicates. Only one runs
+at a time (`409` otherwise); it counts against the per-minute message limit.
+
+`GET /admin/announcements?limit=&cursor=` — newest first:
+```json
+[{ "id": "an1", "title": "…", "body": "…", "link": null, "status": "sending",
+   "total": 820, "sent": 500, "adminName": "Root", "createdAt": "…", "finishedAt": null }]
+```
+`status`: `queued`, `sending`, `done` or `failed`.
 
 ---
 

@@ -223,6 +223,7 @@ func CreateExpense(db *gorm.DB) gin.HandlerFunc {
 		if dbErr(c, db.Create(&e).Error) {
 			return
 		}
+		alertBudget(c, db, e)
 		c.JSON(http.StatusCreated, toExpenseOut(e))
 	}
 }
@@ -262,6 +263,7 @@ func UpdateExpense(db *gorm.DB) gin.HandlerFunc {
 		if dbErr(c, db.Save(&e).Error) {
 			return
 		}
+		alertBudget(c, db, e)
 		c.JSON(http.StatusOK, toExpenseOut(e))
 	}
 }

@@ -59,3 +59,39 @@ func TestValidateCORSOrigins(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateNotificationSchedule(t *testing.T) {
+	ok := []Config{{NotifyDailyAt: "09:00", AppTimezone: "Asia/Dhaka"}, {NotifyDailyAt: "off"}, {}}
+	for _, c := range ok {
+		if err := c.Validate(); err != nil {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	bad := []Config{{NotifyDailyAt: "9am"}, {AppTimezone: "Mars/Olympus"}}
+	for _, c := range bad {
+		if err := c.Validate(); err == nil {
+			t.Errorf("%+v accepted", c)
+		}
+	}
+}
+
+func TestValidatePushAndMail(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  Config
+		ok   bool
+	}{
+		{"nothing set", Config{}, true},
+		{"one VAPID key", Config{VAPIDPublicKey: "pub"}, false},
+		{"keys without subject", Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"}, false},
+		{"keys with mailto", Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv", VAPIDSubject: "mailto:ops@example.com"}, true},
+		{"keys with https", Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv", VAPIDSubject: "https://pocket.example.com"}, true},
+		{"smtp without public url", Config{SMTPURL: "smtp://h:587?from=a%40b.co"}, false},
+		{"smtp without from", Config{SMTPURL: "smtp://h:587", PublicURL: "https://p.example"}, false},
+		{"smtp ok", Config{SMTPURL: "smtps://u:p@h?from=a%40b.co", PublicURL: "https://p.example"}, true},
+	} {
+		if err := tc.cfg.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok=%v", tc.name, err, tc.ok)
+		}
+	}
+}

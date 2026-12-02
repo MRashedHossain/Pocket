@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MRashedHossain/pocket/internal/models"
 	"github.com/gin-gonic/gin"
 )
 
@@ -85,6 +86,23 @@ func tooMany(c *gin.Context, wait time.Duration) {
 	c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": gin.H{
 		"code": "rate_limited", "message": "Too many attempts. Please wait a moment and try again.",
 	}})
+}
+
+// RateLimitByUser limits requests per signed-in user. It must run after Auth.
+func RateLimitByUser(l *Limiter) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		key := "user:" + c.ClientIP()
+		if u, ok := c.Get("user"); ok {
+			if user, ok := u.(*models.User); ok {
+				key = "user:" + user.ID
+			}
+		}
+		if ok, wait := l.Allow(key); !ok {
+			tooMany(c, wait)
+			return
+		}
+		c.Next()
+	}
 }
 
 // RateLimitByIP limits requests per client IP.

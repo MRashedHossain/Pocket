@@ -35,3 +35,16 @@ export function fmtMonth(ym) {
 
 // The server's error message, or a fallback.
 export const errMsg = (err, fallback) => err?.response?.data?.error?.message || fallback
+
+// "just now", "5 min ago", "3 h ago", "2 d ago"; older than a week: the date.
+export function fmtAgo(iso, now = Date.now()) {
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return ''
+  const s = Math.max(0, Math.round((now - t) / 1000))
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`
+  const d = new Date(t)
+  return fmtDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
+}

@@ -56,6 +56,9 @@ func NewRouter(cfg *config.Config, database *gorm.DB) *gin.Engine {
 	authPub.POST("/login",
 		middleware.RateLimitByEmail(middleware.NewLimiter(cfg.LoginRatePerUser)),
 		handlers.Login(database, cfg.SecretKey, cfg.AccessTokenExpireMinutes))
+	// Admin-made reset links (public: the user is signed out).
+	authPub.GET("/reset-password/:token", handlers.CheckResetLink(database))
+	authPub.POST("/reset-password", handlers.ResetPassword(database))
 
 	// No response cache here: /auth/me hands out a fresh token every time.
 	authProt := v1.Group("/auth")
@@ -63,6 +66,45 @@ func NewRouter(cfg *config.Config, database *gorm.DB) *gin.Engine {
 	authProt.POST("/logout", handlers.Logout(database))
 	authProt.GET("/me", handlers.GetMe(cfg.SecretKey, cfg.AccessTokenExpireMinutes))
 	authProt.PATCH("/me", handlers.UpdateMe(database, cfg.SecretKey, cfg.AccessTokenExpireMinutes))
+
+	// ── Admin ─────────────────────────────────────────────────────────────────
+	// Non-admins get 404. No response cache: admin data changes through other
+	// users' actions, which never bust the admin's cache.
+	adm := v1.Group("/admin")
+	adm.Use(requireUser, middleware.RequireAdmin(), middleware.RateLimitByUser(middleware.NewLimiter(cfg.AdminRatePerMin)))
+	adm.GET("/stats", handlers.AdminStats(database, activeDays(cfg), cfg.CacheTTL > 0))
+	adm.GET("/users", handlers.ListAdminUsers(database, activeDays(cfg)))
+	adm.GET("/users/:id", handlers.GetAdminUser(database, activeDays(cfg)))
+	adm.POST("/users/:id/block", handlers.BlockUser(database, activeDays(cfg)))
+	adm.POST("/users/:id/unblock", handlers.UnblockUser(database, activeDays(cfg)))
+	adm.POST("/users/:id/reset-password", handlers.CreateResetLink(database, cfg.PublicURL, cfg.Mailer))
+	// One message budget per admin, shared by direct messages and announcements.
+	notifyLimit := middleware.NewLimiter(cfg.AdminNotifyPerMin)
+	adm.POST("/users/:id/notifications", handlers.SendUserNotification(database, notifyLimit, cfg.AdminNotifyPerDay))
+	adm.GET("/config", handlers.AdminConfig(cfg.Mailer != nil, cfg.PushEnabled()))
+	adm.GET("/admins", handlers.ListAdmins(database))
+	adm.GET("/audit", handlers.ListAudit(database))
+	adm.GET("/announcements", handlers.ListAnnouncements(database))
+	adm.POST("/announcements", handlers.CreateAnnouncement(database, notifyLimit, activeDays(cfg)))
+
+	// ── Notifications ─────────────────────────────────────────────────────────
+	// No response cache: notifications are written by the system and by
+	// admins, never by the user's own requests, so the per-user cache would
+	// not be cleared when one arrives.
+	ntf := v1.Group("/notifications")
+	ntf.Use(requireUser)
+	ntf.GET("", handlers.ListNotifications(database))
+	ntf.GET("/unread-count", handlers.UnreadNotificationCount(database))
+	ntf.POST("/read-all", handlers.MarkAllNotificationsRead(database))
+	ntf.POST("/:id/read", handlers.MarkNotificationRead(database))
+	ntf.DELETE("/:id", handlers.DeleteNotification(database))
+
+	// ── Web Push ──────────────────────────────────────────────────────────────
+	push := v1.Group("/push")
+	push.Use(requireUser)
+	push.GET("/public-key", handlers.PushPublicKey(cfg.VAPIDPublicKey))
+	push.POST("/subscriptions", handlers.SavePushSubscription(database, cfg.PushEnabled()))
+	push.DELETE("/subscriptions", handlers.DeletePushSubscription(database))
 
 	// ── Dashboard ─────────────────────────────────────────────────────────────
 	dash := v1.Group("/dashboard")
@@ -258,4 +300,11 @@ func cors(origins []string) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+func activeDays(cfg *config.Config) int {
+	if cfg.ActiveDays > 0 {
+		return cfg.ActiveDays
+	}
+	return 30
 }

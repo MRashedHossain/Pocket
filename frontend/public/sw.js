@@ -1,5 +1,5 @@
 /* Pocket service worker — app-shell cache so the PWA launches offline. */
-const CACHE = 'pocket-v4'
+const CACHE = 'pocket-v5'
 const SHELL = ['/', '/index.html', '/manifest.json']
 
 self.addEventListener('install', (e) => {
@@ -61,5 +61,35 @@ self.addEventListener('fetch', (e) => {
           return res
         })
     )
+  )
+})
+
+// ── Web Push ──────────────────────────────────────────────────────────────
+// The server sends {id, title, body, link}. Shown as a system notification;
+// a click focuses an open Pocket tab (or opens one) at the link.
+self.addEventListener('push', (e) => {
+  let data = {}
+  try { data = e.data ? e.data.json() : {} } catch { data = { body: e.data && e.data.text() } }
+  const title = data.title || 'Pocket'
+  e.waitUntil(
+    self.registration.showNotification(title, {
+      body: data.body || '',
+      icon: '/pwa-192.png',
+      badge: '/pwa-192.png',
+      tag: data.id || undefined,
+      data: { link: typeof data.link === 'string' && data.link.startsWith('/') && !data.link.startsWith('//') ? data.link : '/dashboard' },
+    })
+  )
+})
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  const url = new URL(e.notification.data?.link || '/dashboard', self.location.origin).href
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((tabs) => {
+      const tab = tabs.find((t) => new URL(t.url).origin === self.location.origin)
+      if (tab) return tab.focus().then((t) => (t && 'navigate' in t ? t.navigate(url) : t))
+      return self.clients.openWindow(url)
+    })
   )
 })

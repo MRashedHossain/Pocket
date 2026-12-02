@@ -2,7 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import api from '../api/client'
 import { fmtMoney } from '../lib/format'
 
-export const DEFAULT_SETTINGS = { currencySymbol: '৳', density: 'Comfortable', showTrend: true, autoOpenAddExpense: true }
+export const DEFAULT_SETTINGS = {
+  currencySymbol: '৳', density: 'Comfortable', showTrend: true, autoOpenAddExpense: true,
+  notifyBudget: true, notifyIou: true, pushSystem: false,
+}
 
 const SettingsContext = createContext({
   settings: DEFAULT_SETTINGS, loaded: true, save: async () => {}, money: n => fmtMoney(n),

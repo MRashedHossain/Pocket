@@ -6,6 +6,7 @@ import { useToast } from '../components/Toast'
 import { useConfirm } from '../components/ConfirmDialog'
 import Modal from '../components/Modal'
 import { errMsg } from '../lib/format'
+import { pushState, enablePush, disablePush } from '../lib/push'
 
 function CategoryChip({ cat, onRename, onDelete }) {
   const [editing, setEditing] = useState(false)
@@ -151,8 +152,11 @@ export default function Settings() {
     if (saving) return
     setSaving(true); setFormError('')
     try {
-      const { currencySymbol, density, showTrend, autoOpenAddExpense } = settings
-      setSettings(await saveSettings({ currencySymbol: currencySymbol.trim(), density, showTrend, autoOpenAddExpense }))
+      const { currencySymbol, density, showTrend, autoOpenAddExpense, notifyBudget, notifyIou, pushSystem } = settings
+      setSettings(await saveSettings({
+        currencySymbol: currencySymbol.trim(), density, showTrend, autoOpenAddExpense,
+        notifyBudget: notifyBudget !== false, notifyIou: notifyIou !== false, pushSystem: pushSystem === true,
+      }))
       toast.success('Settings saved')
     } catch (err) { setFormError(errMsg(err, 'Could not save settings')) } finally { setSaving(false) }
   }
@@ -226,6 +230,23 @@ export default function Settings() {
               className="checkbox" />
             <label htmlFor="autoOpenAddExpense" className="check-label">Open “Log an expense” when the app opens</label>
           </div>
+          <fieldset className="settings-group">
+            <legend className="lbl">Notifications</legend>
+            <div className="row-center-12">
+              <input type="checkbox" id="notifyBudget" checked={settings.notifyBudget !== false}
+                onChange={e => setSettings(s => ({ ...s, notifyBudget: e.target.checked }))}
+                className="checkbox" />
+              <label htmlFor="notifyBudget" className="check-label">When a budget is almost used or over</label>
+            </div>
+            <div className="row-center-12">
+              <input type="checkbox" id="notifyIou" checked={settings.notifyIou !== false}
+                onChange={e => setSettings(s => ({ ...s, notifyIou: e.target.checked }))}
+                className="checkbox" />
+              <label htmlFor="notifyIou" className="check-label">When an IOU is due tomorrow or overdue</label>
+            </div>
+            <PushToggle pushSystem={settings.pushSystem === true}
+              onPushSystem={v => setSettings(s => ({ ...s, pushSystem: v }))} />
+          </fieldset>
           {formError && <div className="form-error" role="alert">{formError}</div>}
           <button type="submit" className="btn-violet" disabled={saving} style={{ alignSelf: 'flex-start' }}>
             {saving ? 'Saving…' : 'Save settings'}
@@ -263,6 +284,59 @@ export default function Settings() {
           </button>
         </div>
       </div>
+    </>
+  )
+}
+
+const PUSH_NOTE = {
+  unsupported: 'This browser can’t show notifications.',
+  'ios-install': 'On iPhone and iPad, add Pocket to your Home Screen first (Share, then Add to Home Screen), and turn this on in the installed app.',
+  denied: 'Notifications are blocked for Pocket in this browser’s settings. Allow them there, then come back.',
+}
+
+// PushToggle turns Web Push on or off for this device at once (it is not part
+// of Save: each device has its own subscription). Permission is asked only
+// when the box is ticked.
+function PushToggle({ pushSystem, onPushSystem }) {
+  const toast = useToast()
+  const [state, setState] = useState('loading')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    pushState().then(s => { if (live) setState(s) }).catch(() => { if (live) setState('disabled') })
+    return () => { live = false }
+  }, [])
+
+  if (state === 'loading' || state === 'disabled') return null
+  const change = async on => {
+    setBusy(true)
+    try {
+      const next = on ? await enablePush() : await disablePush()
+      setState(next)
+      if (on && next === 'on') toast.success('This device will get notifications')
+    } catch {
+      toast.error(on ? 'Could not turn on notifications for this device' : 'Could not turn them off')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const usable = state === 'on' || state === 'off'
+  return (
+    <>
+      <div className="row-center-12">
+        <input type="checkbox" id="pushDevice" className="checkbox" checked={state === 'on'} disabled={!usable || busy}
+          onChange={e => change(e.target.checked)} aria-describedby={PUSH_NOTE[state] ? 'push-note' : undefined} />
+        <label htmlFor="pushDevice" className="check-label">Notify me on this device</label>
+      </div>
+      {PUSH_NOTE[state] && <p id="push-note" className="muted text-sm push-state">{PUSH_NOTE[state]}</p>}
+      {state === 'on' && (
+        <div className="row-center-12">
+          <input type="checkbox" id="pushSystem" className="checkbox" checked={pushSystem}
+            onChange={e => onPushSystem(e.target.checked)} />
+          <label htmlFor="pushSystem" className="check-label">Also send budget and IOU alerts to my devices</label>
+        </div>
+      )}
     </>
   )
 }

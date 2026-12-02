@@ -21,6 +21,12 @@ api.interceptors.response.use(
       localStorage.removeItem('token')
       if (window.location.pathname !== '/login') window.location.assign('/login')
     }
+    // A blocked account (403 account_blocked) is signed out and told why on
+    // the sign-in screen. Sign-in itself shows the server's message inline.
+    if (err.response?.status === 403 && err.response?.data?.error?.code === 'account_blocked' && !isAuthForm) {
+      localStorage.removeItem('token')
+      if (window.location.pathname !== '/login') window.location.assign('/login?blocked=1')
+    }
     return Promise.reject(err)
   }
 )
@@ -40,9 +46,11 @@ api.interceptors.response.use(
 // shared project) can take up to TTL_MS + the server TTL to show: 75 s with
 // the defaults. A reload skips this layer.
 //
-// /auth/* is never cached: /auth/me hands out a fresh token on every call.
+// Never cached: /auth/me hands out a fresh token on every call, and
+// notifications and admin data change through other people's actions, which
+// never clear this cache.
 const TTL_MS = 45000
-const UNCACHED = ['/auth/']
+const UNCACHED = ['/auth/', '/notifications', '/admin/']
 const cache = new Map() // url -> { at, data, headers }
 
 function cacheKey(url, config) {

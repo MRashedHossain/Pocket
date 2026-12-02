@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 
 export default function Login() {
   const { login } = useAuth()
   const navigate = useNavigate()
   const [form, setForm] = useState({ email: '', password: '' })
-  const [error, setError] = useState('')
+  const [params] = useSearchParams()
+  // Set when the app was signed out because an admin blocked the account.
+  const [error, setError] = useState(params.get('blocked') ? 'This account has been blocked. Contact support.' : '')
   const [busy, setBusy] = useState(false)
 
   const submit = async e => {

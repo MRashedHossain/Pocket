@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -92,7 +93,11 @@ func pages(t *testing.T, env *testutil.Env, token, path string, n int) (ids []st
 	t.Helper()
 	cursor := ""
 	for i := 0; i < 50; i++ {
-		url := fmt.Sprintf("%s?limit=%d", path, n)
+		sep := "?"
+		if strings.Contains(path, "?") {
+			sep = "&"
+		}
+		url := fmt.Sprintf("%s%slimit=%d", path, sep, n)
 		if cursor != "" {
 			url += "&cursor=" + cursor
 		}

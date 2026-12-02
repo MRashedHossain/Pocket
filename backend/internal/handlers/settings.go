@@ -15,7 +15,8 @@ var densities = map[string]bool{"Comfortable": true, "Compact": true}
 func getOrCreateSettings(db *gorm.DB, userID string) (models.UserSettings, error) {
 	var s models.UserSettings
 	err := db.Where("user_id = ?", userID).
-		Attrs(models.UserSettings{CurrencySymbol: "৳", Density: "Comfortable", ShowTrend: true, AutoOpenAddExpense: true}).
+		Attrs(models.UserSettings{CurrencySymbol: "৳", Density: "Comfortable", ShowTrend: true, AutoOpenAddExpense: true,
+			NotifyBudget: true, NotifyIOU: true}).
 		FirstOrCreate(&s).Error
 	return s, err
 }
@@ -26,6 +27,9 @@ func settingsPayload(s models.UserSettings) gin.H {
 		"density":            s.Density,
 		"showTrend":          s.ShowTrend,
 		"autoOpenAddExpense": s.AutoOpenAddExpense,
+		"notifyBudget":       s.NotifyBudget,
+		"notifyIou":          s.NotifyIOU,
+		"pushSystem":         s.PushSystem,
 	}
 }
 
@@ -46,6 +50,9 @@ func UpdateSettings(db *gorm.DB) gin.HandlerFunc {
 			Density            *string `json:"density"`
 			ShowTrend          *bool   `json:"showTrend"`
 			AutoOpenAddExpense *bool   `json:"autoOpenAddExpense"`
+			NotifyBudget       *bool   `json:"notifyBudget"`
+			NotifyIOU          *bool   `json:"notifyIou"`
+			PushSystem         *bool   `json:"pushSystem"`
 		}
 		if !bindJSON(c, &body) {
 			return
@@ -74,6 +81,15 @@ func UpdateSettings(db *gorm.DB) gin.HandlerFunc {
 		}
 		if body.AutoOpenAddExpense != nil {
 			s.AutoOpenAddExpense = *body.AutoOpenAddExpense
+		}
+		if body.NotifyBudget != nil {
+			s.NotifyBudget = *body.NotifyBudget
+		}
+		if body.NotifyIOU != nil {
+			s.NotifyIOU = *body.NotifyIOU
+		}
+		if body.PushSystem != nil {
+			s.PushSystem = *body.PushSystem
 		}
 		if dbErr(c, db.Save(&s).Error) {
 			return

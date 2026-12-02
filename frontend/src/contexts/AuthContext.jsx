@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from 'react'
 import api from '../api/client'
+import { currentEndpoint, unsubscribeLocally } from '../lib/push'
 
 const AuthContext = createContext(null)
 
@@ -40,7 +41,10 @@ export function AuthProvider({ children }) {
   }
 
   const logout = async () => {
-    try { await api.post('/auth/logout') } catch { /* signed out locally either way */ }
+    // Tell the server which device is leaving so it stops pushing to it.
+    const endpoint = await currentEndpoint()
+    try { await api.post('/auth/logout', endpoint ? { endpoint } : undefined) } catch { /* signed out locally either way */ }
+    if (endpoint) await unsubscribeLocally()
     localStorage.removeItem('token')
     setUser(null)
   }
