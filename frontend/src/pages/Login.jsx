@@ -24,37 +24,37 @@ export default function Login() {
   }
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', minHeight: '100dvh', flexDirection: 'column' }}>
+    <div className="auth-shell">
       <div className="login-mobile-header">
-        <img src="/favicon.png" alt="Pocket" width="32" height="32" style={{ borderRadius: 10, objectFit: 'cover', display: 'block' }} />
-        <span style={{ fontFamily: '"Bricolage Grotesque"', fontWeight: 800, fontSize: 18, letterSpacing: '-0.01em' }}>Pocket</span>
+        <img src="/favicon.png" alt="Pocket" width="32" height="32" className="logo-img logo-img-sm" />
+        <span className="wordmark wordmark-sm">Pocket</span>
         <h1 className="sr-only">Pocket — money, minus the mystery.</h1>
       </div>
-      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-      <div className="login-art" style={{ flex: '1 1 46%', background: '#7b5cf0', minWidth: 0, color: '#fff', padding: 44, flexDirection: 'column', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <img src="/favicon.png" alt="Pocket" width="34" height="34" style={{ borderRadius: 12, objectFit: 'cover', display: 'block' }} />
-          <span style={{ fontFamily: '"Bricolage Grotesque"', fontWeight: 800, fontSize: 19, letterSpacing: '-0.01em' }}>Pocket</span>
+      <div className="auth-body">
+      <div className="login-art auth-hero-panel">
+        <div className="row-center-10">
+          <img src="/favicon.png" alt="Pocket" width="34" height="34" className="logo-img" />
+          <span className="wordmark">Pocket</span>
         </div>
         <div>
-          <h1 style={{ fontSize: 'clamp(38px,4.4vw,58px)', fontWeight: 800, maxWidth: '13em', fontFamily: '"Bricolage Grotesque"', letterSpacing: '-0.02em', lineHeight: 1.08 }}>Money, minus the mystery.</h1>
-          <p style={{ maxWidth: '30em', fontSize: 17, lineHeight: 1.55, color: '#fff', margin: '18px 0 26px' }}>
+          <h1 className="hero-title">Money, minus the mystery.</h1>
+          <p className="hero-lead">
             Track what you spend, what comes in, the pots you share with friends, and who still owes who.
           </p>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <span style={{ background: '#dcf7ea', color: '#0b6b52', borderRadius: 999, padding: '7px 15px', fontWeight: 700, fontSize: 13.5 }}>Budgets that nudge</span>
-            <span style={{ background: '#fff1cc', color: '#7a5300', borderRadius: 999, padding: '7px 15px', fontWeight: 700, fontSize: 13.5 }}>Shared pots</span>
-            <span style={{ background: '#ffe3dc', color: '#9c2f1a', borderRadius: 999, padding: '7px 15px', fontWeight: 700, fontSize: 13.5 }}>IOU tracker</span>
+          <div className="row-wrap-10">
+            <span className="badge badge-green">Budgets that nudge</span>
+            <span className="badge badge-amber">Shared pots</span>
+            <span className="badge badge-coral">IOU tracker</span>
           </div>
         </div>
-        <div style={{ fontSize: 13.5, fontWeight: 600, color: '#fff' }}>Track every taka · stay in control</div>
+        <div className="hero-note">Track every taka · stay in control</div>
       </div>
 
-      <div style={{ flex: '1 1 54%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', minWidth: 0 }}>
-        <form onSubmit={submit} style={{ width: 'min(408px,100%)', background: '#fff', border: '1px solid #f0e5d7', borderRadius: 26, padding: 30, boxShadow: '0 14px 40px rgba(36,31,46,0.07)', display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="auth-main">
+        <form onSubmit={submit} className="auth-card">
           <div>
-            <h2 style={{ fontSize: 32, fontWeight: 800, fontFamily: '"Bricolage Grotesque"', letterSpacing: '-0.02em' }}>Welcome back</h2>
-            <p style={{ margin: '8px 0 0', color: '#6f6880', fontSize: 15 }}>Let's see where your money went this month.</p>
+            <h2 className="auth-title">Welcome back</h2>
+            <p className="auth-sub">Let’s see where your money went this month.</p>
           </div>
 
           <div>
@@ -69,16 +69,16 @@ export default function Login() {
           </div>
 
           {error && (
-            <div style={{ background: '#ffe3dc', color: '#9c2f1a', borderRadius: 14, padding: '10px 14px', fontSize: 13.5, fontWeight: 700 }}>{error}</div>
+            <div className="form-error">{error}</div>
           )}
 
-          <button type="submit" className="btn-coral" style={{ width: '100%' }} disabled={busy}>
+          <button type="submit" className="btn-coral w-full" disabled={busy}>
             {busy ? 'Signing in…' : 'Let me in'}
           </button>
 
-          <p style={{ textAlign: 'center', fontSize: 13, color: '#6f6880', margin: 0 }}>
+          <p className="auth-foot">
             No account?{' '}
-            <Link to="/register" style={{ color: '#7b5cf0', fontWeight: 700, textDecoration: 'none' }}>Create one</Link>
+            <Link to="/register" className="link-violet">Create one</Link>
           </p>
         </form>
       </div>

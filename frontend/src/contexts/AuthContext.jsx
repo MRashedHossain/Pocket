@@ -10,9 +10,18 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const token = localStorage.getItem('token')
     if (!token) { setLoading(false); return }
+    // /auth/me also hands back a fresh token (tokens last a day), so opening
+    // the app keeps the session going.
     api.get('/auth/me')
-      .then(res => setUser(res.data))
-      .catch(() => localStorage.removeItem('token'))
+      .then(res => {
+        const { token: fresh, ...me } = res.data
+        if (fresh) localStorage.setItem('token', fresh)
+        setUser(me)
+      })
+      // Only a 401 means the session is over (logged out elsewhere, password
+      // changed, account deleted). A network blip or a 500 keeps the token so
+      // a reload can recover.
+      .catch(err => { if (err.response?.status === 401) localStorage.removeItem('token') })
       .finally(() => setLoading(false))
   }, [])
 
@@ -31,7 +40,7 @@ export function AuthProvider({ children }) {
   }
 
   const logout = async () => {
-    try { await api.post('/auth/logout') } catch (_) {}
+    try { await api.post('/auth/logout') } catch { /* signed out locally either way */ }
     localStorage.removeItem('token')
     setUser(null)
   }

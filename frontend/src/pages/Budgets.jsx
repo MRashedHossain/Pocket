@@ -1,38 +1,39 @@
 import { useEffect, useState } from 'react'
 import api from '../api/client'
+import LoadError from '../components/LoadError'
+import Modal from '../components/Modal'
+import { useToast } from '../components/Toast'
+import { useConfirm } from '../components/ConfirmDialog'
+import { useSettings } from '../contexts/SettingsContext'
+import { thisMonthISO } from '../lib/dates'
+import { fmtMonth, errMsg } from '../lib/format'
+import { colorAt, DANGER } from '../lib/colors'
+import RowActions from '../components/RowActions'
 
-const COLORS = ['#ff6a4d', '#7b5cf0', '#0fb3a3', '#f9a825', '#2f9bff', '#ff5fa2', '#7fc244']
-const mNames = ['January','February','March','April','May','June','July','August','September','October','November','December']
-
-function Modal({ title, onClose, children }) {
-  return (
-    <div onClick={onClose} className="modal-overlay">
-      <div onClick={e => e.stopPropagation()} className="modal-box">
-        <h3 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>{title}</h3>
-        {children}
-      </div>
-    </div>
-  )
-}
 
 export default function Budgets() {
   const [budgets, setBudgets] = useState([])
   const [cats, setCats] = useState([])
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7))
+  const [month, setMonth] = useState(thisMonthISO)
+  const [loadError, setLoadError] = useState(false)
   const [modal, setModal] = useState(false)
   const [editingId, setEditingId] = useState(null)
   const [form, setForm] = useState({ category: '', limit: '' })
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [importing, setImporting] = useState(false)
-  const [notice, setNotice] = useState('')
+  const toast = useToast()
+  const confirm = useConfirm()
+  const { money, settings } = useSettings()
 
   const openAdd = () => { setEditingId(null); setForm({ category: '', limit: '' }); setError(''); setModal(true) }
   const openEdit = b => { setEditingId(b.id); setForm({ category: b.category, limit: String(b.limit) }); setError(''); setModal(true) }
   const closeModal = () => { setModal(false); setEditingId(null) }
 
-  const load = () => api.get(`/budgets?month=${month}`).then(r => setBudgets(r.data)).catch(() => {})
-  useEffect(() => { load() }, [month])
+  const load = () => api.get(`/budgets?month=${month}`)
+    .then(r => { setBudgets(r.data); setLoadError(false) })
+    .catch(() => setLoadError(true))
+  useEffect(() => { load() }, [month]) // eslint-disable-line react-hooks/exhaustive-deps -- load only reads month
   useEffect(() => {
     api.get('/expense-categories').then(r => setCats(r.data || [])).catch(() => {})
   }, [])
@@ -45,89 +46,98 @@ export default function Budgets() {
       const payload = { category: form.category, month, limit: Number(form.limit) }
       if (editingId) await api.patch(`/budgets/${editingId}`, payload)
       else await api.post('/budgets', payload)
+      toast.success(editingId ? 'Budget updated' : `Budget set: ${money(payload.limit)} for ${form.category}`)
       closeModal(); setForm({ category: '', limit: '' }); load()
     } catch (err) {
-      setError(err.response?.data?.error?.message || 'Could not save budget')
+      setError(errMsg(err, 'Could not save budget'))
     } finally { setSaving(false) }
   }
 
   const importPrevious = async () => {
     if (importing) return
-    setNotice(''); setImporting(true)
+    setImporting(true)
     try {
       const { data } = await api.post('/budgets/import', { month })
-      setNotice(
+      const from = fmtMonth(data.fromMonth)
+      toast.success(
         data.imported === 0
-          ? `Nothing to import from ${data.fromMonth}`
-          : `Imported ${data.imported} budget${data.imported === 1 ? '' : 's'} from ${data.fromMonth}` +
+          ? `Nothing to import from ${from}`
+          : `Imported ${data.imported} budget${data.imported === 1 ? '' : 's'} from ${from}` +
             (data.skipped ? ` (${data.skipped} already set)` : '')
       )
       load()
     } catch (err) {
-      setNotice(err.response?.data?.error?.message || 'Could not import budgets')
+      toast.error(errMsg(err, 'Could not import budgets'))
     } finally { setImporting(false) }
   }
 
-  const del = async id => {
-    if (!confirm('Delete budget?')) return
-    await api.delete(`/budgets/${id}`); load()
+  const del = async b => {
+    const ok = await confirm({ title: `Delete the ${b.category} budget?`, message: `${money(b.limit)} cap for ${fmtMonth(b.month)}`, confirmLabel: 'Delete', danger: true })
+    if (!ok) return
+    try {
+      await api.delete(`/budgets/${b.id}`)
+      load()
+      toast.success('Budget deleted', {
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            try { await api.post('/budgets', { category: b.category, month: b.month, limit: b.limit }); load() }
+            catch (err) { toast.error(errMsg(err, 'Could not restore the budget')) }
+          },
+        },
+      })
+    } catch (err) {
+      toast.error(errMsg(err, 'Could not delete the budget'))
+    }
   }
 
-  const ml = month ? mNames[Number(month.split('-')[1]) - 1] + ' ' + month.split('-')[0] : ''
   const overCount = budgets.filter(b => b.overLimit).length
 
   return (
     <>
-      <div className="page-topbar" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <div style={{ flex: 1 }}>
-          <h1 style={{ fontSize: 26, fontWeight: 800 }}>Budgets</h1>
-          <p style={{ margin: '4px 0 0', color: '#6f6880', fontSize: 14 }}>
-            {ml}{overCount > 0 ? ` · ${overCount} over limit` : ''}
+      <div className="page-topbar">
+        <div className="page-title">
+          <h1 className="page-h1">Budgets</h1>
+          <p className="page-sub">
+            {fmtMonth(month)}{overCount > 0 ? ` · ${overCount} over limit` : ''}
           </p>
         </div>
         <div className="topbar-controls">
-          <input type="month" value={month} onChange={e => setMonth(e.target.value)}
-            className="inp" style={{ width: 'auto', minHeight: 40, padding: '8px 14px', fontSize: 14 }} />
+          <input type="month" aria-label="Month" value={month} onChange={e => e.target.value && setMonth(e.target.value)}
+            className="inp filter-select" />
           <button className="btn-ghost" onClick={importPrevious} disabled={importing}
             style={{ minHeight: 40, padding: '8px 20px', fontSize: 14, flexShrink: 0 }}>
             {importing ? 'Importing…' : 'Import last month'}
           </button>
-          <button className="btn-violet" onClick={openAdd} style={{ minHeight: 40, padding: '8px 20px', fontSize: 14, flexShrink: 0 }}>+ Add budget</button>
         </div>
+        <button className="btn-violet page-add" onClick={openAdd}>+ Add budget</button>
       </div>
 
-      {notice && (
-        <p style={{ margin: '0 0 16px', color: '#0b6b52', fontSize: 14, fontWeight: 700 }}>{notice}</p>
-      )}
-
-      {budgets.length === 0 ? (
-        <p style={{ color: '#6f6880' }}>No budgets for this month. Add one to start nudging yourself.</p>
+      {loadError ? <LoadError what="your budgets" onRetry={load} /> : budgets.length === 0 ? (
+        <p className="muted">No budgets for this month. Add one to start nudging yourself.</p>
       ) : (
         <div className="entity-grid">
           {budgets.map((b, i) => {
             const pct = b.limit > 0 ? Math.min((b.spent / b.limit) * 100, 100) : 0
-            const color = b.overLimit ? '#ff6a4d' : COLORS[i % COLORS.length]
+            const color = b.overLimit ? DANGER : colorAt(i)
             return (
               <div key={b.id} className="card" style={{ border: b.overLimit ? '1px solid #ffd9cf' : '1px solid #f0e5d7' }}>
                 <div className="entity-card-head">
                   <div className="title-block" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontWeight: 700, fontFamily: '"Bricolage Grotesque"', fontSize: 16 }}>{b.category}</span>
-                    {b.overLimit && <span style={{ fontSize: 12, fontWeight: 700, color: '#9c3a22', background: '#ffe3dc', borderRadius: 999, padding: '3px 10px' }}>Over limit</span>}
+                    {b.overLimit && <span className="pill pill-danger">Over limit</span>}
                   </div>
-                  <div className="entity-card-actions">
-                    <button className="act-edit" onClick={() => openEdit(b)}>Edit</button>
-                    <button className="act-del" onClick={() => del(b.id)}>Delete</button>
-                  </div>
+                  <RowActions variant="card" name={`${b.category} budget`} onEdit={() => openEdit(b)} onDelete={() => del(b)} />
                 </div>
                 <div style={{ height: 8, background: '#f0e5d7', borderRadius: 999, overflow: 'hidden', marginBottom: 10 }}>
                   <div style={{ height: 8, background: color, borderRadius: 999, width: `${pct}%`, transition: 'width 0.3s' }} />
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: '#6f6880' }}>
-                  <span>৳{b.spent.toLocaleString()} spent</span>
-                  <span style={{ fontWeight: 700, color: '#241f2e' }}>৳{b.limit.toLocaleString()} cap</span>
+                  <span>{money(b.spent)} spent</span>
+                  <span className="strong-ink">{money(b.limit)} cap</span>
                 </div>
                 <div style={{ marginTop: 6, fontSize: 13, color: b.overLimit ? '#9c3a22' : '#0b6b52', fontWeight: 700 }}>
-                  {b.overLimit ? `৳${b.remaining.toLocaleString()} over` : `৳${b.remaining.toLocaleString()} left`}
+                  {b.overLimit ? `${money(Math.abs(b.remaining))} over` : `${money(b.remaining)} left`}
                 </div>
               </div>
             )
@@ -137,24 +147,24 @@ export default function Budgets() {
 
       {modal && (
         <Modal title={editingId ? 'Edit budget cap' : 'Set a budget cap'} onClose={closeModal}>
-          <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <form onSubmit={submit} className="stack">
             <div>
-              <label className="lbl">Category</label>
+              <label className="lbl" htmlFor="bud-category">Category</label>
               {cats.length === 0 ? (
-                <input className="inp" type="text" placeholder="e.g. Groceries" required value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))} />
+                <input id="bud-category" className="inp" type="text" placeholder="e.g. Groceries" required value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))} />
               ) : (
-                <select className="inp" required value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))}>
+                <select id="bud-category" className="inp" required value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))}>
                   <option value="">Select category…</option>
                   {cats.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
                 </select>
               )}
             </div>
             <div>
-              <label className="lbl">Monthly cap (৳)</label>
-              <input className="inp tnum" type="number" min="0" step="500" placeholder="0" required value={form.limit} onChange={e => setForm(f => ({ ...f, limit: e.target.value }))} />
+              <label className="lbl" htmlFor="bud-limit">Monthly cap ({settings.currencySymbol})</label>
+              <input id="bud-limit" className="inp tnum" type="number" inputMode="numeric" min="0" step="1" placeholder="0" required value={form.limit} onChange={e => setForm(f => ({ ...f, limit: e.target.value }))} />
             </div>
-            {error && <div style={{ background: '#ffe3dc', color: '#9c2f1a', borderRadius: 14, padding: '10px 14px', fontSize: 13.5, fontWeight: 700 }}>{error}</div>}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            {error && <div className="form-error" role="alert">{error}</div>}
+            <div className="actions-end">
               <button type="button" className="btn-ghost" onClick={closeModal}>Never mind</button>
               <button type="submit" className="btn-violet" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
             </div>

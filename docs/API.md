@@ -7,27 +7,63 @@ Derived from the UI/UX design in `references/design/`.
 
 - Base path: `/api/v1`
 - Format: JSON request/response bodies, `Content-Type: application/json`
-- Auth: `Authorization: Bearer <token>` on every endpoint except `POST /auth/register` and `POST /auth/login`
+- Auth: `Authorization: Bearer <token>` on every endpoint except `POST /auth/register`,
+  `POST /auth/login` and `GET /healthz`. See [Tokens](#tokens).
+- Same origin: the web app and the API are served from one host, so browsers need no
+  CORS. Other origins are allowed only when listed in `CORS_ORIGINS`
+  (comma-separated, e.g. `https://app.example.com`; no wildcards). Empty (default)
+  sends no CORS headers at all.
+- Request IDs: every response has an `X-Request-ID` header. A sane incoming
+  `X-Request-ID` (8–64 of `A-Z a-z 0-9 . _ -`) is kept, otherwise one is generated.
+  The server's log lines for that request (access log, database errors) carry the
+  same `request_id`, so quote it when reporting a `500`.
 - Dates: `YYYY-MM-DD` (ISO 8601, no time component); server sets `date` on create unless stated otherwise
 - Month keys: `YYYY-MM`, used for filtering by month
 - Money: integer, major currency unit (e.g. BDT Taka, no decimals). Currency symbol is a display-only user setting (`settings.currencySymbol`, default `৳`)
 - IDs: opaque strings, server-generated
 - `PATCH` is always partial — only supplied fields are updated
-- List endpoints accept optional `?page=1&limit=20` for pagination; omit to return all
+- Pagination (cursor): `GET /debts`, `GET /projects` and `GET /budgets` without
+  `month` accept `?limit=` (default 50, max 200; over 200 is capped, `0`/non-numbers
+  are `400`) and `?cursor=`. The body is still a plain array. When more rows exist the
+  response has an `X-Next-Cursor` header (exposed to allowed CORS origins); pass its value back as
+  `?cursor=` for the next page. No header means last page. A cursor is opaque; a
+  malformed one is `400`. Other lists (expenses and income per month, categories,
+  accounts, budgets for one month) are bounded and return everything.
+- Compression: responses are gzipped when the client sends `Accept-Encoding: gzip`
+  and the body is text, JSON, JS, CSS or SVG. Images, fonts, `204`, `304` and `206`
+  responses are never encoded.
 - Caching: every authenticated `GET` is cached in-memory per user (keyed by full
   request URI) for `CACHE_TTL_SECONDS` (default 30, `0` disables). The cache for a
   user is wiped on that user's next successful write, so you always see your own
   changes immediately; the TTL only bounds staleness for data changed by others
-  (e.g. shared projects). The web client additionally caches `GET`s for 15s and
-  clears that on any write.
+  (e.g. shared projects). The web client additionally caches `GET`s (except
+  `/auth/*`) for 45 s and clears that on any write it makes. Worst case, a change
+  made on another device or by another project member shows up after 75 s
+  (45 s client + 30 s server) unless the page is reloaded.
 - Errors:
 
 ```json
 { "error": { "code": "validation_error", "message": "Enter an amount greater than zero." } }
 ```
 
+- Every error, including an unknown `/api/...` path (`404 not_found`), uses that envelope.
+  Validation messages name the JSON field: `"amount is required"`,
+  `"email must be a valid email address"`, `"kind must be one of: lent borrowed"`,
+  `"Request body is required"`.
+- A database failure is `500 server_error`. A write never answers `201`/`200` unless it was stored.
 - Standard status codes: `200` OK, `201` Created, `204` No Content, `400` validation,
   `401` unauthenticated, `403` forbidden, `404` not found, `409` conflict, `429` too many requests.
+- Rate limits (token bucket, per minute; `0` disables):
+
+| Limit | Scope | Env var | Default |
+|---|---|---|---|
+| `POST /auth/register`, `POST /auth/login` | per client IP | `AUTH_RATE_PER_IP` | 20 |
+| `POST /auth/login` | per email (any IP) | `LOGIN_RATE_PER_EMAIL` | 5 |
+
+  Over the limit: `429` with a `Retry-After` header (seconds) and
+  `{"error":{"code":"rate_limited",…}}`. The client IP honours `X-Forwarded-For`
+  only from `TRUSTED_PROXIES` (default `127.0.0.1,::1`).
+- Notes: `note` is always a string; an empty note is `""` (never `null` or a placeholder).
 
 ---
 
@@ -43,7 +79,14 @@ Response `201`:
 ```json
 { "token": "<jwt>", "user": { "id": "u1", "name": "Nayeem Hasan", "email": "n.hasan@pocket.app" } }
 ```
-`400` if any field is missing, email already taken, or password too short.
+`email` is trimmed and lower-cased before it is stored, so `" N.Hasan@Pocket.app "`
+and `n.hasan@pocket.app` are the same account.
+`400` if any field is missing, the email is invalid, or the password is under 6
+characters; `409` if the email is already registered.
+
+A new account starts with default categories (expense: Food, Transport,
+Groceries, Bills, Health, Shopping, Other; income: Salary, Freelance, Other;
+debt: Friends, Family) and default settings, created in the same transaction.
 
 ### `POST /auth/login`
 Request:
@@ -54,15 +97,35 @@ Response `200`:
 ```json
 { "token": "<jwt>", "user": { "id": "u1", "name": "Nayeem Hasan", "email": "n.hasan@pocket.app" } }
 ```
-`400` if either field missing; `401` if credentials invalid.
+Email matching is case-insensitive. `400` if either field missing; `401` if
+credentials are invalid (same response and timing for an unknown email and a
+wrong password); `429` when rate limited.
+
+### Tokens
+The token is an HS256 JWT carrying only `sub` (user id), `jti` (token id), `ver`
+(session generation), `iat` and `exp`. It lives `ACCESS_TOKEN_EXPIRE_MINUTES`
+(default 1440, one day). Name and email are not in it: every request loads the
+user, so a renamed account shows the new name at once and a deleted account gets
+`401`.
+
+`ver` must match the user's `token_version`. Logout and a password change bump it,
+which ends **every** token issued before, on every device, and that survives server
+restarts. A user row is cached in memory for `CACHE_TTL_SECONDS`; a bump made by the
+same server takes effect immediately.
+
+`401 unauthorized` for a missing, malformed, expired or wrongly signed token, a
+token without `exp` or `sub`, an outdated `ver`, or a deleted account. Clients
+should then send the user to sign in.
 
 ### `POST /auth/logout`
-`204`. Invalidates the bearer token server-side.
+`204`. Signs the user out everywhere: every token issued so far stops working.
 
 ### `GET /auth/me`
-Returns the current user profile.
+Returns the current user profile and a fresh token (sliding session). Clients
+should store the new token, so an app opened at least once a day stays signed in.
+Not cached.
 ```json
-{ "id": "u1", "name": "Nayeem Hasan", "email": "n.hasan@pocket.app" }
+{ "id": "u1", "name": "Nayeem Hasan", "email": "n.hasan@pocket.app", "token": "<jwt>" }
 ```
 
 ### `PATCH /auth/me`
@@ -70,7 +133,22 @@ Update profile fields. Body (all fields optional):
 ```json
 { "name": "Nayeem H.", "email": "new@ledger.bd", "password": "•••••" }
 ```
-Response `200` — updated user object.
+Only the fields sent are changed. `name` is trimmed and must not be blank,
+`email` is trimmed and lower-cased (`409` if another account uses it), and
+`password` must be at least 6 characters (`400` otherwise).
+
+Response `200` — same shape as login, with a **fresh token**. Clients should
+replace their stored token with it. Changing the password ends every other
+session (all earlier tokens get `401`); the returned token is the only one that
+still works. A name or email change signs nobody out.
+```json
+{ "token": "<jwt>", "user": { "id": "…", "name": "Nayeem H.", "email": "new@ledger.bd" } }
+```
+
+### `GET /healthz`
+No auth. Pings the database (2 s timeout): `200 {"status":"ok"}`, or
+`503 {"status":"unavailable"}` when it can't be reached. Used by the deploy
+health check and uptime monitors. `Cache-Control: no-store`.
 
 ---
 
@@ -135,8 +213,8 @@ Lightweight summary for header widgets. Same `month` / `date` window rules as
 }
 ```
 
-### `GET /dashboard/trend?months=6`
-Monthly income/expense series for the trend chart.
+### `GET /dashboard/trend`
+Income/expense totals for the current month and the five before it, oldest first.
 ```json
 {
   "points": [
@@ -160,7 +238,7 @@ Monthly income/expense series for the trend chart.
   "note": "August payroll"
 }
 ```
-`amount` — integer > 0 (required). `note` — optional, defaults to `"Unspecified"`.
+`amount` — integer > 0 (required). `note` — optional, up to 200 characters, defaults to `""`.
 
 | Method | Path | Description |
 |---|---|---|
@@ -200,7 +278,7 @@ Monthly income/expense series for the trend chart.
 }
 ```
 `method` — one of `Cash`, `bKash`, `Card`, `Bank transfer`.
-`amount` — integer > 0 (required). `note` — optional, defaults to `"Unspecified"`.
+`amount` — integer > 0 (required). `note` — optional, up to 200 characters, defaults to `""`.
 
 | Method | Path | Description |
 |---|---|---|
@@ -249,11 +327,15 @@ A budget sets a spending ceiling for an expense category within a given month.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/budgets?month=2026-08` | List budgets; omit `month` for all |
+| GET | `/budgets?month=2026-08` | List one month's budgets (by category). Without `month`: every budget, newest month first, paginated (`limit`, `cursor`) |
 | POST | `/budgets` | Create — body `{ "category": "Groceries", "month": "2026-08", "limit": 12000 }` |
 | GET | `/budgets/{id}` | Fetch one |
 | PATCH | `/budgets/{id}` | Update `category`, `month`, or `limit` |
 | DELETE | `/budgets/{id}` | Delete |
+
+One budget per category per month: create or update to a `(category, month)`
+that already has a budget returns `409`. `limit` must be ≥ 0 and `month` a valid
+`YYYY-MM`; `GET /budgets/summary` requires `month`.
 | POST | `/budgets/import` | Copy previous month's budgets into `month` — body `{ "month": "2026-08" }`. Skips categories already budgeted. Returns `{ fromMonth, month, imported, skipped }` |
 
 ### `GET /budgets/summary?month=2026-08`
@@ -288,8 +370,9 @@ Spending breakdown within a specific budget.
 ## Accounts / Wallets
 
 An account represents a real-world money source (cash, bank, MFS, card).
-`balance` is maintained by the server based on recorded deposits/withdrawals,
-or can be set directly via `PATCH`.
+Change `balance` with `POST /accounts/{id}/adjust`, which adds to the stored
+value, so concurrent adjustments all count. `PATCH` can still set it outright
+and only writes the fields you send.
 
 `Account`
 ```json
@@ -310,6 +393,11 @@ or can be set directly via `PATCH`.
 | GET | `/accounts/{id}` | Fetch one |
 | PATCH | `/accounts/{id}` | Update `name`, `type`, `balance`, or `note` |
 | DELETE | `/accounts/{id}` | Delete |
+
+### `POST /accounts/{id}/adjust`
+Body `{ "delta": 500 }` (negative to spend; `0` is `400`). Runs
+`balance = balance + delta` in the database and returns the updated `Account`.
+`400` if the balance would go below zero, `404` for another user's account.
 
 ### `GET /accounts/{id}/balance`
 ```json
@@ -345,10 +433,10 @@ forced via `PATCH /debts/{id}`.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/debts?kind=lent` | List all debts; optional `kind` filter |
+| GET | `/debts?kind=lent` | List debts newest first; optional `kind` filter; paginated (`limit`, `cursor`) |
 | POST | `/debts` | Create — body `{ "kind": "lent", "person": "...", "amount": 500, "due?", "note?" }` |
 | GET | `/debts/{id}` | Fetch one |
-| PATCH | `/debts/{id}` | Update `person`, `due`, `note`, or force `settled: true` |
+| PATCH | `/debts/{id}` | Update `person`, `amount`, `due` (`""` clears it), `note`, or force `settled: true`. `400` if `amount` would drop below what has been paid |
 | DELETE | `/debts/{id}` | Delete |
 
 `400 validation_error`: `person` required, `amount > 0` required.
@@ -365,7 +453,7 @@ Record another payment of 300 → `paidAmount: 500, remaining: 0, settled: true`
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/debts/{id}/payments` | Record a payment — body `{ "amount": 200, "note?" }`; `date` set server-side |
+| POST | `/debts/{id}/payments` | Record a payment — body `{ "amount": 200, "note?" }`; `date` set server-side. `400` if it exceeds the remaining amount; the debt is settled when fully paid. Payments on one debt are serialised (row lock), so concurrent payments can't overpay |
 | GET | `/debts/{id}/payments` | List all payments for this debt |
 | DELETE | `/debts/{id}/payments/{paymentId}` | Remove a payment; recalculates `paidAmount` / `remaining` |
 
@@ -387,11 +475,12 @@ Record another payment of 300 → `paidAmount: 500, remaining: 0, settled: true`
 ```
 
 ### `GET /debts/upcoming`
-Open debts with `due` date within the next 7 days, sorted by `due` ascending.
+Open debts due from today through 7 days from today (inclusive), sorted by
+`due` ascending. A debt due today is upcoming, not overdue.
 Returns an array of `Debt` objects.
 
 ### `GET /debts/overdue`
-Open debts where `due < today`, sorted by `due` ascending (oldest first).
+Open debts whose `due` date is before today (a debt due today is not overdue), sorted by `due` ascending (oldest first).
 Returns an array of `Debt` objects.
 
 ---
@@ -413,9 +502,17 @@ Members are free-text names, not linked user accounts.
 ```
 `target` — integer, `0` means open (no target).
 
+A `GET /projects` item has `members` and contribution totals, not the
+contributions themselves (load those from `GET /projects/{id}`):
+```json
+{ "id": "p1", "name": "Sylhet retreat, August", "target": 90000, "note": "…",
+  "members": ["Nayeem Hasan"], "totalCredit": 52000, "totalDebit": 4000,
+  "total": 48000, "contributionCount": 17 }
+```
+
 | Method | Path | Description |
 |---|---|---|
-| GET | `/projects` | List all projects |
+| GET | `/projects` | List projects alphabetically, paginated (`limit`, `cursor`). Items carry totals instead of contributions (see below) |
 | POST | `/projects` | Create — body `{ "name": "...", "target": 90000, "note?" }`; creator auto-added as first member |
 | GET | `/projects/{id}` | Fetch one with `members` and `contributions` embedded |
 | PATCH | `/projects/{id}` | Update `name`, `target`, or `note` |
@@ -426,7 +523,7 @@ Members are free-text names, not linked user accounts.
 | Method | Path | Description |
 |---|---|---|
 | GET | `/projects/{id}/members` | List members |
-| POST | `/projects/{id}/members` | Add member — body `{ "name": "Shirin Ara" }`; no-op if already present |
+| POST | `/projects/{id}/members` | Add member — body `{ "name": "Shirin Ara" }`; `201` when added, `200` with the existing member if already present |
 | GET | `/projects/{id}/members/{memberId}` | Member detail with their contributions |
 | DELETE | `/projects/{id}/members/{memberId}` | Remove member (only if they have no contributions) |
 
@@ -445,8 +542,9 @@ Members are free-text names, not linked user accounts.
 
 `Contribution`
 ```json
-{ "id": "k1", "member": "Nayeem Hasan", "amount": 22000, "txn": "TRX-8842019", "date": "2026-07-28" }
+{ "id": "k1", "member": "Nayeem Hasan", "kind": "debit", "amount": 22000, "txn": "TRX-8842019", "date": "2026-07-28" }
 ```
+`kind` is `credit` (money into the pot) or `debit` (money out); it defaults to `debit`.
 
 | Method | Path | Description |
 |---|---|---|
@@ -456,7 +554,8 @@ Members are free-text names, not linked user accounts.
 | PATCH | `/projects/{id}/contributions/{contributionId}` | Update `member`, `amount`, or `txn` |
 | DELETE | `/projects/{id}/contributions/{contributionId}` | Remove |
 
-`400 validation_error`: `amount > 0` and non-empty `txn` required.
+`400 validation_error`: `amount > 0` and non-empty `txn` required, and `member`
+must be an existing member of the project (on create and update).
 
 ### `GET /projects/{id}/summary`
 ```json
@@ -475,9 +574,11 @@ Members are free-text names, not linked user accounts.
 
 `Settings`
 ```json
-{ "currencySymbol": "৳", "density": "Comfortable", "showTrend": true }
+{ "currencySymbol": "৳", "density": "Comfortable", "showTrend": true, "autoOpenAddExpense": true }
 ```
-`density` — `Comfortable` or `Compact`.
+`currencySymbol` — 1 to 4 characters. `density` — `Comfortable` or `Compact`.
+`showTrend` — show the 6-month chart on the dashboard. `autoOpenAddExpense` —
+open "Log an expense" when the app is opened or reloaded on the dashboard.
 
 | Method | Path | Description |
 |---|---|---|
@@ -486,13 +587,26 @@ Members are free-text names, not linked user accounts.
 
 ### Settings categories (global)
 
-Global categories available across income and expense entry forms.
+One endpoint set for expense, income and debt categories (`kind`). The
+per-kind routes above (`/expense-categories`, `/income/categories`,
+`/debt-categories`) follow the same rules.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/settings/categories` | Create a global category — body `{ "name": "...", "kind": "income" \| "expense" }` |
+| POST | `/settings/categories` | Create — body `{ "name": "...", "kind": "expense" \| "income" \| "debt" }` |
 | PATCH | `/settings/categories/{id}` | Rename — body `{ "name": "..." }` |
-| DELETE | `/settings/categories/{id}` | Delete |
+| DELETE | `/settings/categories/{id}[?moveTo={otherId}]` | Delete |
+
+Rules:
+- Names are trimmed, 1–40 characters, and unique per user and kind ignoring
+  case: `409` on a duplicate (create or rename).
+- Rename also renames every entry that uses the category (expenses and budgets,
+  incomes, or debts), in one transaction.
+- Delete of a category that entries still use returns `409`:
+  `{"error":{"code":"category_in_use","message":"…","inUse":3}}`. Retry with
+  `?moveTo=<id of another category of the same kind>` to move those entries
+  first (budgets that would collide with the target's month are dropped).
+  An unknown or other-kind `moveTo` is `400`.
 
 ---
 

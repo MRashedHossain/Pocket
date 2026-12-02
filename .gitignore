@@ -1,7 +1,12 @@
 # Frontend
 frontend/node_modules/
 frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
 frontend/.env
+
+# Docker compose secrets
+.env
 
 # Backend
 backend/.env

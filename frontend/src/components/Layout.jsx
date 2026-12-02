@@ -1,7 +1,10 @@
-import { useState } from 'react'
-import { Outlet, NavLink } from 'react-router-dom'
+import { useState, Suspense } from 'react'
+import { Outlet, NavLink, useLocation } from 'react-router-dom'
+import ErrorBoundary from './ErrorBoundary'
 import Sidebar from './Sidebar'
+import Modal from './Modal'
 import { useAuth } from '../contexts/AuthContext'
+import { SettingsProvider } from '../contexts/SettingsContext'
 
 const icons = {
   home: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>,
@@ -33,18 +36,25 @@ const moreLinks = [
 export default function Layout() {
   const [moreOpen, setMoreOpen] = useState(false)
   const { user, logout } = useAuth()
+  const { pathname } = useLocation()
 
   return (
+    <SettingsProvider>
     <div className="app-shell">
       <Sidebar />
       <main className="main-area">
         <div className="page-pad">
-          <Outlet />
+          <ErrorBoundary key={pathname}>
+            {/* Page chunks load here, so the nav stays put while they do. */}
+            <Suspense fallback={<p className="muted">Loading…</p>}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </div>
       </main>
 
       {/* Bottom nav — only visible on mobile via CSS */}
-      <nav className="bottom-nav">
+      <nav className="bottom-nav" aria-label="Main">
         {bottomLinks.map(({ to, label, icon }) => (
           <NavLink key={to} to={to} style={{ textDecoration: 'none' }}>
             {({ isActive }) => (
@@ -55,36 +65,36 @@ export default function Layout() {
             )}
           </NavLink>
         ))}
-        <button type="button" className={`bottom-nav-item${moreOpen ? ' active' : ''}`} onClick={() => setMoreOpen(true)}>
+        <button type="button" className={`bottom-nav-item${moreOpen ? ' active' : ''}`} onClick={() => setMoreOpen(true)}
+          aria-haspopup="dialog" aria-expanded={moreOpen} aria-controls={moreOpen ? 'more-sheet' : undefined}>
           {icons.more}
           More
         </button>
       </nav>
 
       {moreOpen && (
-        <div className="more-sheet-overlay" onClick={() => setMoreOpen(false)}>
-          <div className="more-sheet" onClick={e => e.stopPropagation()}>
-            <div className="more-sheet-grip" />
-            <div className="more-sheet-user">
-              <img src="/favicon.png" alt="" width="30" height="30" style={{ borderRadius: 9, objectFit: 'cover' }} />
-              <span>
-                <strong style={{ display: 'block', fontFamily: '"Bricolage Grotesque"', fontSize: 15 }}>{user?.name}</strong>
-                <span style={{ fontSize: 12, color: '#6f6880' }}>{user?.email}</span>
-              </span>
-            </div>
-            <div className="more-sheet-grid">
-              {moreLinks.map(({ to, label, icon }) => (
-                <NavLink key={to} to={to} onClick={() => setMoreOpen(false)} className="more-sheet-item"
-                  style={({ isActive }) => (isActive ? { borderColor: '#7b5cf0', color: '#7b5cf0' } : undefined)}>
-                  {icon}
-                  {label}
-                </NavLink>
-              ))}
-            </div>
-            <button onClick={logout} className="btn-signout" style={{ width: '100%' }}>Sign out</button>
+        <Modal id="more-sheet" label="More" onClose={() => setMoreOpen(false)} overlayClassName="more-sheet-overlay" className="more-sheet">
+          <div className="more-sheet-grip" aria-hidden="true" />
+          <div className="more-sheet-user">
+            <img src="/favicon.png" alt="" width="30" height="30" style={{ borderRadius: 9, objectFit: 'cover' }} />
+            <span>
+              <strong style={{ display: 'block', fontFamily: '"Bricolage Grotesque"', fontSize: 15 }}>{user?.name}</strong>
+              <span style={{ fontSize: 12, color: '#6f6880' }}>{user?.email}</span>
+            </span>
           </div>
-        </div>
+          <div className="more-sheet-grid">
+            {moreLinks.map(({ to, label, icon }) => (
+              <NavLink key={to} to={to} onClick={() => setMoreOpen(false)} className="more-sheet-item"
+                style={({ isActive }) => (isActive ? { borderColor: '#7b5cf0', color: '#7b5cf0' } : undefined)}>
+                {icon}
+                {label}
+              </NavLink>
+            ))}
+          </div>
+          <button type="button" onClick={logout} className="btn-signout w-full">Sign out</button>
+        </Modal>
       )}
     </div>
+    </SettingsProvider>
   )
 }

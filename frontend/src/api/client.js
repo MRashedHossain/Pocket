@@ -8,12 +8,18 @@ api.interceptors.request.use(config => {
   return config
 })
 
+// A 401 from these endpoints means "wrong credentials", not "session expired":
+// let the form show the server's message instead of bouncing to /login.
+const AUTH_FORM_ENDPOINTS = ['/auth/login', '/auth/register']
+
 api.interceptors.response.use(
   res => res,
   err => {
-    if (err.response?.status === 401) {
+    const url = err.config?.url || ''
+    const isAuthForm = AUTH_FORM_ENDPOINTS.some(p => url.startsWith(p))
+    if (err.response?.status === 401 && !isAuthForm) {
       localStorage.removeItem('token')
-      window.location.href = '/login'
+      if (window.location.pathname !== '/login') window.location.assign('/login')
     }
     return Promise.reject(err)
   }
@@ -24,8 +30,20 @@ api.interceptors.response.use(
 // responses briefly and serve repeat views from memory instead of re-hitting
 // the network. Any write (POST/PATCH/PUT/DELETE) clears the whole cache, and
 // entries expire after TTL_MS regardless.
+//
+// Two cache layers, on purpose (decided in plan.md Phase 7):
+//   - this one makes moving between pages instant (no request at all);
+//   - the server's per-user response cache (CACHE_TTL_SECONDS, default 30 s)
+//     keeps repeat reads off the database.
+// Your own writes clear both, so you always see your own changes at once.
+// A change made somewhere else (another device or tab, or another member of a
+// shared project) can take up to TTL_MS + the server TTL to show: 75 s with
+// the defaults. A reload skips this layer.
+//
+// /auth/* is never cached: /auth/me hands out a fresh token on every call.
 const TTL_MS = 45000
-const cache = new Map() // url -> { at, data }
+const UNCACHED = ['/auth/']
+const cache = new Map() // url -> { at, data, headers }
 
 function cacheKey(url, config) {
   const params = config?.params
@@ -41,13 +59,15 @@ export function clearApiCache() {
 const rawGet = api.get.bind(api)
 
 api.get = (url, config) => {
+  if (UNCACHED.some(p => url.startsWith(p))) return rawGet(url, config)
   const key = cacheKey(url, config)
   const hit = cache.get(key)
   if (hit && Date.now() - hit.at < TTL_MS) {
-    return Promise.resolve({ data: hit.data, cached: true })
+    return Promise.resolve({ data: hit.data, headers: hit.headers, cached: true })
   }
   return rawGet(url, config).then(res => {
-    cache.set(key, { at: Date.now(), data: res.data })
+    // headers too: paginated lists carry their next cursor in X-Next-Cursor
+    cache.set(key, { at: Date.now(), data: res.data, headers: { 'x-next-cursor': res.headers?.['x-next-cursor'] } })
     return res
   })
 }

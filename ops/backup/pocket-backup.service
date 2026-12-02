@@ -1,0 +1,19 @@
+[Unit]
+Description=Pocket nightly database backup
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+EnvironmentFile=/etc/pocket/backup.env
+ExecStart=/usr/local/bin/pocket-backup
+Nice=10
+IOSchedulingClass=idle
+# The dump only needs to read the database and write BACKUP_DIR.
+ProtectSystem=strict
+ReadWritePaths=/var/backups/pocket
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

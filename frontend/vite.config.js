@@ -19,6 +19,14 @@ export default defineConfig(({ mode }) => {
       // polyfills that esbuild adds for older baselines by default.
       target: 'es2020',
     },
+    test: {
+      environment: 'jsdom',
+      globals: true,
+      setupFiles: './src/test/setup.js',
+      include: ['src/**/*.test.{js,jsx}'],
+      // A UTC+6 zone exposes UTC-vs-local date bugs (see src/lib/dates.test.js).
+      env: { TZ: 'Asia/Dhaka' },
+    },
     server: {
       host: '0.0.0.0',
       allowedHosts,

@@ -1,16 +1,17 @@
+# Local stack. Credentials come from .env next to this file:
+#   cp .env.example .env   # then edit the values
+# Postgres is reachable only from the other containers, not from the host.
 services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: pocket
-      POSTGRES_USER: pocket
-      POSTGRES_PASSWORD: pocket
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: ${POSTGRES_DB:-pocket}
+      POSTGRES_USER: ${POSTGRES_USER:-pocket}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pocket"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -20,9 +21,16 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgres://pocket:pocket@db:5432/pocket?sslmode=disable
-      SECRET_KEY: change-this-in-production
+      DATABASE_URL: postgres://${POSTGRES_USER:-pocket}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-pocket}?sslmode=disable
+      # Local development only. The image defaults to GIN_MODE=release, which
+      # refuses weak secrets; debug mode allows this placeholder. For anything
+      # reachable by others, set SECRET_KEY (openssl rand -hex 32) and
+      # GIN_MODE=release in .env.
+      SECRET_KEY: ${SECRET_KEY:-dev-only-insecure-secret}
+      GIN_MODE: ${GIN_MODE:-debug}
       PORT: "8000"
+      # Empty = same-origin only. List extra origins comma-separated.
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
     depends_on:
       db:
         condition: service_healthy

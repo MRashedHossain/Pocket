@@ -1,22 +1,20 @@
 import { useEffect, useState } from 'react'
 import api from '../api/client'
+import Modal from '../components/Modal'
+import { useToast } from '../components/Toast'
+import { useConfirm } from '../components/ConfirmDialog'
+import { useSettings } from '../contexts/SettingsContext'
+import { errMsg } from '../lib/format'
+import RowActions from '../components/RowActions'
 
 const TYPES = ['cash', 'bank', 'mobile_banking', 'card']
 const TYPE_COLORS = { cash: '#f9a825', bank: '#2f9bff', mobile_banking: '#0fb3a3', card: '#7b5cf0' }
 const TYPE_BG = { cash: '#fff1cc', bank: '#ddeeff', mobile_banking: '#dcf7ea', card: '#eae1ff' }
 
-function Modal({ title, onClose, children }) {
-  return (
-    <div onClick={onClose} className="modal-overlay">
-      <div onClick={e => e.stopPropagation()} className="modal-box">
-        <h3 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>{title}</h3>
-        {children}
-      </div>
-    </div>
-  )
-}
-
 export default function Accounts() {
+  const toast = useToast()
+  const confirm = useConfirm()
+  const { money, settings } = useSettings()
   const [accounts, setAccounts] = useState([])
   const [modal, setModal] = useState(false)
   const [form, setForm] = useState({ name: '', type: 'cash', balance: '', note: '' })
@@ -50,48 +48,56 @@ export default function Accounts() {
     if (editSaving) return
     setEditError('')
     const amt = Math.floor(Number(editForm.amount)) || 0
-    let balance = editAccount.balance
-    if (amt > 0) balance = editForm.dir === 'spend' ? balance - amt : balance + amt
-    if (balance < 0) { setEditError('That would take the balance below zero.'); return }
+    if (amt > 0 && editForm.dir === 'spend' && amt > editAccount.balance) {
+      setEditError('That would take the balance below zero.'); return
+    }
     setEditSaving(true)
     try {
       await api.patch(`/accounts/${editAccount.id}`, {
         name: editForm.name,
         type: editForm.type,
         note: editForm.note,
-        balance,
       })
+      // The server adds the change to the balance it holds (balance + delta),
+      // so two adjustments from two tabs both count.
+      if (amt > 0) {
+        await api.post(`/accounts/${editAccount.id}/adjust`, { delta: editForm.dir === 'spend' ? -amt : amt })
+      }
       setEditAccount(null); load()
     } catch (err) {
-      setEditError(err.response?.data?.error?.message || 'Could not update account')
+      setEditError(errMsg(err, 'Could not update account'))
+      load()
     } finally { setEditSaving(false) }
   }
 
   const del = async id => {
-    if (!confirm('Delete account?')) return
-    await api.delete(`/accounts/${id}`); load()
+    if (!await confirm({ title: 'Delete this account?', confirmLabel: 'Delete', danger: true })) return
+    try {
+      await api.delete(`/accounts/${id}`); load()
+      toast.success('Account deleted')
+    } catch (err) { toast.error(errMsg(err, 'Could not delete account')) }
   }
 
   const total = accounts.reduce((s, a) => s + a.balance, 0)
 
   return (
     <>
-      <div className="page-topbar" style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
-        <div style={{ flex: 1 }}>
-          <h1 style={{ fontSize: 26, fontWeight: 800 }}>Accounts & Wallets</h1>
-          <p style={{ margin: '4px 0 0', color: '#6f6880', fontSize: 14 }}>{accounts.length} accounts · ৳{total.toLocaleString()} total</p>
+      <div className="page-topbar">
+        <div className="page-title">
+          <h1 className="page-h1">Accounts & Wallets</h1>
+          <p className="page-sub">{accounts.length} accounts · {money(total)} total</p>
         </div>
-        <button className="btn-violet" onClick={() => setModal(true)} style={{ minHeight: 40, padding: '8px 20px', fontSize: 14, flexShrink: 0 }}>+ Add account</button>
+        <button className="btn-violet page-add" onClick={() => setModal(true)}>+ Add account</button>
       </div>
 
       {accounts.length === 0 ? (
-        <p style={{ color: '#6f6880' }}>No accounts yet. Add your cash, bank, or mobile banking accounts.</p>
+        <p className="muted">No accounts yet. Add your cash, bank, or mobile banking accounts.</p>
       ) : (
         <div className="entity-grid">
           {accounts.map(a => (
             <div key={a.id} className="card">
               <div className="entity-card-head">
-                <div className="title-block" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div className="title-block row-center-12">
                   <span style={{ width: 42, height: 42, borderRadius: 12, background: TYPE_BG[a.type] || '#f0e5d7', display: 'grid', placeItems: 'center', fontSize: 18, color: TYPE_COLORS[a.type] || '#6f6880', flexShrink: 0 }}>
                     {a.type === 'cash' ? '💵' : a.type === 'bank' ? '🏦' : a.type === 'mobile_banking' ? '📱' : '💳'}
                   </span>
@@ -100,16 +106,13 @@ export default function Accounts() {
                     <div style={{ fontSize: 12.5, color: '#6f6880', fontWeight: 700, textTransform: 'capitalize' }}>{a.type.replace('_', ' ')}</div>
                   </div>
                 </div>
-                <div className="entity-card-actions">
-                  <button className="act-edit" onClick={() => openEdit(a)}>Edit</button>
-                  <button className="act-del" onClick={() => del(a.id)}>Delete</button>
-                </div>
+                <RowActions variant="card" name={a.name} onEdit={() => openEdit(a)} onDelete={() => del(a.id)} />
               </div>
-              <div className="figure" style={{ fontSize: 30 }}>৳{a.balance.toLocaleString()}</div>
+              <div className="figure" style={{ fontSize: 30 }}>{money(a.balance)}</div>
               {a.note && <p style={{ fontSize: 13, color: '#6f6880', margin: '8px 0 0' }}>{a.note}</p>}
               <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
-                <button className="btn-ghost" style={{ flex: 1, minHeight: 38, fontSize: 13.5 }} onClick={() => openEdit(a, 'add')}>+ Add money</button>
-                <button className="btn-ghost" style={{ flex: 1, minHeight: 38, fontSize: 13.5 }} onClick={() => openEdit(a, 'spend')}>− Spend</button>
+                <button className="btn-ghost btn-flex" onClick={() => openEdit(a, 'add')}>+ Add money</button>
+                <button className="btn-ghost btn-flex" onClick={() => openEdit(a, 'spend')}>− Spend</button>
               </div>
             </div>
           ))}
@@ -118,26 +121,26 @@ export default function Accounts() {
 
       {modal && (
         <Modal title="Add account" onClose={() => setModal(false)}>
-          <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <form onSubmit={submit} className="stack">
             <div>
-              <label className="lbl">Name</label>
-              <input className="inp" type="text" placeholder="bKash" required value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
+              <label className="lbl" htmlFor="acc-name">Name</label>
+              <input id="acc-name" className="inp" type="text" placeholder="bKash" required value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
             </div>
             <div>
-              <label className="lbl">Type</label>
-              <select className="inp" value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
+              <label className="lbl" htmlFor="acc-type">Type</label>
+              <select id="acc-type" className="inp" value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
                 {TYPES.map(t => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}
               </select>
             </div>
             <div>
-              <label className="lbl">Opening balance (৳)</label>
-              <input className="inp tnum" type="number" min="0" placeholder="0" value={form.balance} onChange={e => setForm(f => ({ ...f, balance: e.target.value }))} />
+              <label className="lbl" htmlFor="acc-balance">Opening balance ({settings.currencySymbol})</label>
+              <input id="acc-balance" className="inp tnum" inputMode="numeric" type="number" min="0" placeholder="0" value={form.balance} onChange={e => setForm(f => ({ ...f, balance: e.target.value }))} />
             </div>
             <div>
-              <label className="lbl">Note</label>
-              <input className="inp" type="text" placeholder="Personal MFS" value={form.note} onChange={e => setForm(f => ({ ...f, note: e.target.value }))} />
+              <label className="lbl" htmlFor="acc-note">Note</label>
+              <input id="acc-note" className="inp" type="text" placeholder="Personal MFS" value={form.note} onChange={e => setForm(f => ({ ...f, note: e.target.value }))} />
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <div className="actions-end">
               <button type="button" className="btn-ghost" onClick={() => setModal(false)}>Never mind</button>
               <button type="submit" className="btn-violet" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
             </div>
@@ -147,34 +150,34 @@ export default function Accounts() {
 
       {editAccount && (
         <Modal title={`Edit ${editAccount.name}`} onClose={() => setEditAccount(null)}>
-          <form onSubmit={submitEdit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <form onSubmit={submitEdit} className="stack">
             <div>
-              <label className="lbl">Name</label>
-              <input className="inp" type="text" required value={editForm.name} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} />
+              <label className="lbl" htmlFor="acc-edit-name">Name</label>
+              <input id="acc-edit-name" className="inp" type="text" required value={editForm.name} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} />
             </div>
             <div>
-              <label className="lbl">Type</label>
-              <select className="inp" value={editForm.type} onChange={e => setEditForm(f => ({ ...f, type: e.target.value }))}>
+              <label className="lbl" htmlFor="acc-edit-type">Type</label>
+              <select id="acc-edit-type" className="inp" value={editForm.type} onChange={e => setEditForm(f => ({ ...f, type: e.target.value }))}>
                 {TYPES.map(t => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}
               </select>
             </div>
             <div>
-              <label className="lbl">Note</label>
-              <input className="inp" type="text" placeholder="Personal MFS" value={editForm.note} onChange={e => setEditForm(f => ({ ...f, note: e.target.value }))} />
+              <label className="lbl" htmlFor="acc-edit-note">Note</label>
+              <input id="acc-edit-note" className="inp" type="text" placeholder="Personal MFS" value={editForm.note} onChange={e => setEditForm(f => ({ ...f, note: e.target.value }))} />
             </div>
             <div>
-              <label className="lbl">Adjust balance — current ৳{editAccount.balance.toLocaleString()}</label>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <select className="inp" style={{ flex: '0 0 110px' }} value={editForm.dir} onChange={e => setEditForm(f => ({ ...f, dir: e.target.value }))}>
+              <label className="lbl" htmlFor="acc-edit-amount">Adjust balance — current {money(editAccount.balance)}</label>
+              <div className="row-8">
+                <select className="inp" aria-label="Add or spend" style={{ flex: '0 0 110px' }} value={editForm.dir} onChange={e => setEditForm(f => ({ ...f, dir: e.target.value }))}>
                   <option value="add">Add</option>
                   <option value="spend">Spend</option>
                 </select>
-                <input className="inp tnum" type="number" min="0" step="1" placeholder="0" value={editForm.amount} onChange={e => setEditForm(f => ({ ...f, amount: e.target.value }))} />
+                <input id="acc-edit-amount" className="inp tnum" type="number" inputMode="numeric" min="0" step="1" placeholder="0" value={editForm.amount} onChange={e => setEditForm(f => ({ ...f, amount: e.target.value }))} />
               </div>
               <p style={{ margin: '6px 0 0', color: '#6f6880', fontSize: 12 }}>Leave at 0 to keep the balance unchanged.</p>
             </div>
-            {editError && <div style={{ background: '#ffe9e3', color: '#c0392b', fontSize: 13, fontWeight: 600, padding: '8px 12px', borderRadius: 10 }}>{editError}</div>}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            {editError && <div className="form-error" role="alert">{editError}</div>}
+            <div className="actions-end">
               <button type="button" className="btn-ghost" onClick={() => setEditAccount(null)}>Never mind</button>
               <button type="submit" className="btn-violet" disabled={editSaving}>{editSaving ? 'Saving…' : 'Save'}</button>
             </div>

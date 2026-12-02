@@ -33,7 +33,7 @@ h1, h2, h3, h4 {
 
 input, select, button, textarea { font: inherit; color: inherit; }
 input[type="date"], input[type="month"] { -webkit-appearance: none; appearance: none; line-height: 1.55; }
-::placeholder { color: #bab2c6; }
+::placeholder { color: #6f6880; opacity: 1; }
 :focus { outline: none; }
 :focus-visible { outline: 3px solid rgba(123, 92, 240, 0.4); outline-offset: 2px; }
 ::selection { background: #ffd9cf; }
@@ -93,7 +93,7 @@ a:hover { color: var(--coral); }
 .datefield-value,
 .datefield-placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .datefield-value { color: var(--ink); }
-.datefield-placeholder { color: #bab2c6; }
+.datefield-placeholder { color: #6f6880; }
 .datefield-native {
   position: absolute;
   inset: 0;
@@ -161,7 +161,7 @@ a:hover { color: var(--coral); }
 .btn-coral {
   min-height: 52px;
   padding: 12px 24px;
-  background: var(--coral);
+  background: #d63f22; /* coral deep enough for white text (4.6:1) */
   color: #fff;
   border: 0;
   border-radius: 999px;
@@ -171,7 +171,7 @@ a:hover { color: var(--coral); }
   cursor: pointer;
   box-shadow: 0 8px 20px rgba(255,106,77,0.34);
 }
-.btn-coral:hover { background: #ff5233; }
+.btn-coral:hover { background: #c93a1f; }
 .btn-coral:disabled { opacity: 0.6; cursor: default; box-shadow: none; }
 
 .btn-violet {
@@ -210,7 +210,7 @@ a:hover { color: var(--coral); }
   min-height: 40px;
   padding: 8px 18px;
   background: #fff;
-  color: var(--coral);
+  color: #c2412a;
   border: 2px solid #ffcdbf;
   border-radius: 12px;
   font-family: 'Bricolage Grotesque', system-ui, sans-serif;
@@ -322,7 +322,7 @@ a:hover { color: var(--coral); }
   font-weight: 700;
   text-transform: capitalize;
   background: transparent;
-  color: var(--mut);
+  color: #544d66;
 }
 .period-seg button.on {
   background: #fff;
@@ -355,15 +355,16 @@ a:hover { color: var(--coral); }
   background: none;
   border: 0;
   cursor: pointer;
-  color: #b0a8bd;
+  color: #6f6880;
   font-size: 13px;
   font-weight: 700;
   padding: 5px 10px;
+  position: relative;
   border-radius: 999px;
   white-space: nowrap;
 }
-.entity-card-actions .act-edit:hover { color: var(--violet); background: var(--lilac); }
-.entity-card-actions .act-del:hover { color: var(--coral); background: #ffe9e3; }
+.entity-card-actions .act-edit:hover, .entity-card-actions .act-edit:focus-visible { color: var(--violet); background: var(--lilac); }
+.entity-card-actions .act-del:hover, .entity-card-actions .act-del:focus-visible { color: #c2412a; background: #ffe9e3; }
 
 /* ── Contribution row actions (inside the project detail modal) ───── */
 .contrib-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
@@ -551,7 +552,7 @@ a:hover { color: var(--coral); }
   }
   .pocket-table td::before {
     content: attr(data-label);
-    font-size: 9.5px;
+    font-size: 11px;
     font-weight: 800;
     color: var(--mut);
     text-transform: uppercase;
@@ -596,10 +597,12 @@ a:hover { color: var(--coral); }
     border-radius: 14px;
     color: #6f6880;
     text-decoration: none;
-    font-size: 9px;
+    font-size: 11px;
     font-weight: 700;
     font-family: 'Bricolage Grotesque', system-ui, sans-serif;
-    min-width: 0;
+    min-width: 56px;
+    min-height: 48px;
+    justify-content: center;
     transition: all 0.15s;
     border: 0;
     background: transparent;
@@ -607,7 +610,7 @@ a:hover { color: var(--coral); }
   }
 
   .bottom-nav-item.active {
-    color: var(--violet);
+    color: #5b3fd6;
   }
 
   .bottom-nav-item svg {
@@ -635,16 +638,15 @@ a:hover { color: var(--coral); }
     min-width: 0;
   }
 
-  /* Period picker: full width, big tap targets. In a topbar it sits on its
-     own row above a full-width action button. */
-  .period-picker { width: 100%; }
-  .topbar-controls .period-picker { order: -1; }
+  /* Period picker: a single "Dec 2026 ▾" button; the Month/Day controls
+     open in a sheet (.period-in-sheet), with big tap targets. */
+  .period-full { display: none; }
   .topbar-controls > .btn-violet,
-  .topbar-controls > .btn-ghost { width: 100%; flex: 1 0 100%; }
+  .topbar-controls > .btn-ghost { flex: 1 1 auto; }
 
-  .period-picker .period-seg { flex: 1 1 100%; }
-  .period-picker .period-seg button { flex: 1; min-height: 46px; font-size: 14px; }
-  .period-picker .period-input { flex: 1 1 100%; min-height: 46px; font-size: 16px; }
+  .period-in-sheet .period-seg { flex: 1 1 100%; }
+  .period-in-sheet .period-seg button { flex: 1; min-height: 46px; font-size: 14px; }
+  .period-in-sheet .period-input { flex: 1 1 100%; min-height: 46px; font-size: 16px; }
 
   /* Stat cards: 2 columns on mobile */
   .stat-grid {
@@ -678,3 +680,318 @@ a:hover { color: var(--coral); }
   .btn-coral { min-height: 48px; font-size: 16px; }
   .btn-signout { min-height: 44px; font-size: 15px; }
 }
+
+/* ── Toasts ────────────────────────────────────────────────────── */
+.toast-region {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(20px + var(--safe-bottom, 0px));
+  display: flex; flex-direction: column; gap: 8px; z-index: 300;
+  width: min(440px, calc(100vw - 24px)); pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: 10px;
+  background: #241f2e; color: #fff; border-radius: 14px;
+  padding: 12px 10px 12px 16px; font-size: 14.5px; font-weight: 700;
+  box-shadow: 0 10px 30px rgba(36,31,46,0.25);
+}
+.toast > span { flex: 1; min-width: 0; }
+.toast-error { background: #9c2f1a; }
+.toast-action, .toast-close {
+  background: none; border: 0; color: #fff; cursor: pointer; font: inherit;
+  min-height: 36px; padding: 0 10px; border-radius: 10px;
+}
+.toast-action { color: #ffd36b; text-decoration: underline; text-underline-offset: 3px; }
+.toast-close { font-size: 20px; line-height: 1; opacity: 0.8; }
+.toast-action:hover, .toast-close:hover { background: rgba(255,255,255,0.12); }
+
+/* ── Danger button, load error ────────────────────────────────── */
+.btn-danger {
+  font-family: 'Bricolage Grotesque', system-ui, sans-serif;
+  border: 0; border-radius: 999px; padding: 12px 22px; min-height: 44px;
+  background: #d63f22; color: #fff; font-weight: 700; font-size: 15px; cursor: pointer;
+}
+.btn-danger:hover { background: #c93a1f; }
+.load-error { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.confirm-box { width: min(400px, 100%); }
+
+/* ── Compact density (Settings → Display density) ─────────────── */
+body.density-compact .page-pad { gap: 14px; }
+body.density-compact .card { padding: 14px 16px; }
+body.density-compact .pocket-table td { padding: 8px 12px; }
+body.density-compact .stat-grid { gap: 10px; }
+body.density-compact .entity-grid { gap: 10px; }
+@media (max-width: 768px) {
+  .toast-region { bottom: calc(80px + var(--safe-bottom, 0px)); }
+  body.density-compact .pocket-table tbody tr { padding: 6px 10px; margin-bottom: 6px; }
+  body.density-compact .pocket-table td { padding: 2px 0; }
+}
+.field-error { color: #9c2f1a; font-size: 13px; font-weight: 700; margin-top: 6px; }
+.form-error { background: #ffe3dc; color: #9c2f1a; border-radius: 14px; padding: 10px 14px; font-size: 13.5px; font-weight: 700; }
+
+/* ── Page header: title · controls · primary action ────────────── */
+.page-topbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.page-title { flex: 1; min-width: 0; }
+.page-add { min-height: 40px; padding: 8px 20px; font-size: 14px; flex-shrink: 0; }
+
+/* ── Row actions in tables ─────────────────────────────────────── */
+.row-actions { display: flex; gap: 4px; justify-content: flex-end; }
+.row-actions button {
+  background: none; border: 0; cursor: pointer; font: inherit;
+  font-size: 13px; font-weight: 700; padding: 6px 10px; min-height: 32px; border-radius: 999px;
+}
+.row-actions .act-edit { color: var(--violet); }
+.row-actions .act-edit:hover, .row-actions .act-edit:focus-visible { background: #eae1ff; }
+.row-actions .act-del { color: #6f6880; }
+.row-actions .act-del:hover, .row-actions .act-del:focus-visible { color: #c2412a; background: #ffe9e3; }
+
+@media (max-width: 768px) {
+  /* Title and the primary action share the first row; filters go below. */
+  .page-topbar > .page-title { order: 0; }
+  .page-topbar > .page-add { order: 1; width: auto; min-height: 40px; padding: 8px 16px; }
+  .page-topbar > .topbar-controls { order: 2; }
+}
+
+/* ── Trend chart ───────────────────────────────────────────────── */
+.trend-chart { display: flex; flex-direction: column; gap: 10px; }
+.trend-legend { display: flex; gap: 16px; font-size: 13px; font-weight: 600; color: #241f2e; }
+.trend-legend span, .trend-tip span { display: inline-flex; align-items: center; gap: 6px; }
+.trend-legend i, .trend-tip i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.trend-tip {
+  position: absolute; top: 0; transform: translateX(-50%); pointer-events: none;
+  background: #fff; border: 1px solid #f0e5d7; border-radius: 12px; padding: 8px 12px;
+  box-shadow: 0 8px 24px rgba(36,31,46,0.12); font-size: 12.5px; color: #241f2e;
+  display: flex; flex-direction: column; gap: 3px; white-space: nowrap; z-index: 2;
+}
+.trend-tip b { margin-left: auto; padding-left: 10px; }
+.trend-tip-net { color: #6f6880; border-top: 1px solid #f0e5d7; padding-top: 3px; margin-top: 2px; }
+.chip-del { background: none; border: 0; cursor: pointer; color: #8a8199; padding: 0 6px; min-width: 28px; min-height: 28px; line-height: 1; font-size: 18px; border-radius: 999px; }
+.chip-del:hover, .chip-del:focus-visible { color: #c2412a; background: #ffe9e3; }
+
+/* ── Modal shell (components/Modal.jsx) ────────────────────────── */
+.modal-title { font-size: 22px; font-weight: 800; margin: 0; }
+.confirm-box .modal-title { font-size: 20px; }
+.modal-box:focus, .more-sheet:focus { outline: none; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.modal-actions .btn-ghost-danger { margin-right: auto; }
+.btn-ghost-danger { color: #c2412a; border-color: #ffd9cf; }
+.btn-ghost-danger:hover, .btn-ghost-danger:focus-visible { border-color: #c2412a; background: #fff2ee; }
+
+/* ── Sidebar (hover/focus in CSS, not JS) ──────────────────────── */
+.side-brand { display: flex; align-items: center; gap: 10px; padding: 6px 12px 18px; }
+.side-nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.side-foot { padding: 12px 14px; border-top: 1px solid var(--line); margin-top: 8px; }
+.side-link {
+  display: flex; align-items: center; gap: 11px;
+  padding: 10px 14px; min-height: 44px; border-radius: 999px;
+  color: var(--mut); text-decoration: none;
+  font-family: 'Bricolage Grotesque', system-ui, sans-serif; font-weight: 600; font-size: 15.5px;
+  transition: background 0.15s, color 0.15s;
+}
+.side-link svg { flex: none; }
+.side-link:hover, .side-link:focus-visible { background: #f6f0ff; color: var(--ink); }
+.side-link.active, .side-link.active:hover {
+  background: var(--violet); color: #fff; box-shadow: 0 6px 16px rgba(123,92,240,0.32);
+}
+
+/* ── Category chips, legend, project member chips ──────────────── */
+.cat-name { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+.cat-swatch { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+.chip-name { background: none; border: 0; cursor: pointer; color: inherit; padding: 0; font: inherit; }
+.chip-del, .chip-x, .row-actions button, .entity-card-actions button, .contrib-actions button { position: relative; }
+/* Invisible hit areas so small controls still take a 44×44 tap. */
+.chip-del::after, .chip-x::after {
+  content: ''; position: absolute; left: 50%; top: 50%;
+  width: 44px; height: 44px; transform: translate(-50%, -50%);
+}
+.row-actions button::after, .entity-card-actions button::after, .contrib-actions button::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%);
+}
+.chip-x {
+  background: none; border: 0; cursor: pointer; color: #6f6880;
+  font-size: 15px; padding: 0 2px; line-height: 1; display: flex; align-items: center; border-radius: 999px;
+}
+.chip-x:hover, .chip-x:focus-visible { color: #c2412a; }
+.chip-add {
+  background: var(--lilac); color: #5b3fd6; border: 0; border-radius: 999px;
+  padding: 4px 10px; font-size: 12.5px; font-weight: 700; cursor: pointer; position: relative;
+}
+.chip-add::after { content: ''; position: absolute; inset: -8px -2px; }
+.chip-add:hover, .chip-add:focus-visible { background: #ddd0ff; }
+.legend-name {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 600; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; font: inherit;
+}
+.legend-name.full { white-space: normal; overflow-wrap: anywhere; }
+
+/* ── Period picker: compact trigger (phones only) ──────────────── */
+.period-compact {
+  display: none; align-items: center; justify-content: space-between; gap: 8px;
+  width: auto; min-height: 44px; padding: 8px 14px; cursor: pointer;
+  font-family: 'Bricolage Grotesque', system-ui, sans-serif; font-weight: 700; font-size: 15px; white-space: nowrap;
+}
+.period-in-sheet { display: flex; flex-wrap: wrap; gap: 10px; }
+@media (max-width: 768px) {
+  .period-compact { display: inline-flex; flex: 0 0 auto; }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   MOBILE ≤ 768px: two-line entry rows (.entry-row)
+   Line 1: title (.cell-title: category / person) · amount (.cell-amount)
+   Line 2: the .cell-meta cells inline, "·"-separated, last one truncated
+   (.cell-last). .cell-d cells are desktop-only.
+   Tapping the row opens Edit (the Edit button is stretched over the row);
+   Delete lives in the edit form. Rows marked keep-actions (IOUs) keep a
+   visible action bar since they have three actions.
+══════════════════════════════════════════════════════════════════ */
+@media (max-width: 768px) {
+  .pocket-table tbody tr.entry-row,
+  .pocket-table tbody tr.category-overview-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0;
+    row-gap: 2px;
+    position: relative;
+    padding: 10px 14px;
+    margin-bottom: 6px;
+  }
+  /* zero-height full-width flex item = line break between line 1 and 2 */
+  .pocket-table tr.entry-row::before,
+  .pocket-table tr.category-overview-row::before { content: ''; order: 2; flex-basis: 100%; height: 0; }
+
+  .pocket-table tr.entry-row > td,
+  .pocket-table tr.category-overview-row > td { display: none; padding: 0; border: 0; margin: 0; }
+  .pocket-table tr.entry-row > td::before,
+  .pocket-table tr.category-overview-row > td::before { display: none; }
+
+  .pocket-table tr > td.cell-title {
+    display: block; order: 0; flex: 1 1 0; min-width: 0; padding-right: 12px;
+    font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .pocket-table tr > td.cell-amount { display: block; order: 1; flex: 0 0 auto; font-size: 15px; font-weight: 800; text-align: right !important; }
+  .pocket-table tr > td.cell-meta {
+    display: block; order: 3; flex: 0 0 auto; max-width: 100%;
+    font-size: 13px !important; color: var(--mut); white-space: nowrap;
+  }
+  .pocket-table tr > td.cell-meta.m-order-1 { order: 4; }
+  .pocket-table tr > td.cell-meta.m-order-2 { order: 5; }
+  .pocket-table tr > td.cell-meta.m-order-3 { order: 6; }
+  .pocket-table tr > td.cell-meta[data-label="Paid"] { font-weight: 600 !important; }
+  .pocket-table tr > td.cell-meta.cell-last { order: 7; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .pocket-table tr > td.cell-meta:empty { display: none; }
+  .pocket-table tr > td.cell-sep::before { display: inline; content: '·'; margin: 0 6px; font: inherit; letter-spacing: 0; text-transform: none; color: var(--mut); }
+  .pocket-table tr > td.cell-sep[data-label="Due"]::before { content: '· due '; margin: 0 0 0 6px; }
+  .pocket-table tr > td.cell-sep[data-label="Paid"]::before { content: '· paid '; margin: 0 0 0 6px; }
+  .pocket-table tr > td.cell-meta .kind-chip { padding: 1px 8px !important; font-size: 12px !important; }
+
+  /* Whole row is the Edit target; Delete moves into the edit form. */
+  .pocket-table tr.entry-row:not(.keep-actions) > td.cell-actions { display: block; order: 0; width: 0; overflow: visible; }
+  .pocket-table tr.entry-row:not(.keep-actions) .row-actions { display: block; }
+  .pocket-table tr.entry-row:not(.keep-actions) .act-del { display: none; }
+  .pocket-table tr.entry-row:not(.keep-actions) .act-edit {
+    position: static; display: block; width: 0; height: 0; padding: 0; min-height: 0; overflow: hidden;
+    font-size: 0; color: transparent; background: none;
+  }
+  .pocket-table tr.entry-row:not(.keep-actions) .act-edit::after {
+    top: 0; left: 0; right: 0; bottom: 0; height: auto; transform: none; border-radius: 14px;
+  }
+  .pocket-table tr.entry-row:not(.keep-actions) .act-edit:focus-visible { outline: none; }
+  .pocket-table tr.entry-row:not(.keep-actions) .act-edit:focus-visible::after { outline: 3px solid rgba(123, 92, 240, 0.4); }
+  .pocket-table tr.entry-row:not(.keep-actions):active { background: #fffaf2; }
+
+  /* IOUs keep their Pay / Edit / Delete bar under the two lines. */
+  .pocket-table tr.keep-actions > td.cell-actions {
+    display: flex; justify-content: flex-end; order: 9; flex-basis: 100%;
+    margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--line);
+  }
+  .row-actions button { min-height: 36px; }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   TABLET 769–1024px: icon-only sidebar, single-column dashboard
+══════════════════════════════════════════════════════════════════ */
+@media (min-width: 769px) and (max-width: 1024px) {
+  .side { flex: 0 0 84px; padding-left: 12px; padding-right: 12px; align-items: stretch; }
+  .side .side-label {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+  .side-brand { justify-content: center; padding: 6px 0 18px; }
+  .side-link { justify-content: center; padding: 12px 0; }
+  .side-link svg { width: 22px; height: 22px; }
+  .side-foot { padding: 12px 0; }
+  .side-foot .btn-signout { padding: 8px 4px; font-size: 12px !important; }
+  .page-pad { padding-left: 24px; padding-right: 24px; }
+  .section-grid-2 { grid-template-columns: 1fr; }
+  .stat-grid { grid-template-columns: 1fr 1fr; }
+}
+
+/* ── "Load more" under paginated lists ─────────────────────────── */
+.load-more { display: flex; justify-content: center; }
+.load-more .btn-ghost:disabled { opacity: 0.6; cursor: default; }
+
+/* ── Shared utilities ──────────────────────────────────────────────────────
+   These replace inline styles that were repeated across pages. They come last
+   and are specific enough to win where the inline style used to. */
+.muted { color: #6f6880 !important; }
+.ink-plum { color: #54407f !important; }
+.text-sm { font-size: 14px !important; }
+.text-13 { font-size: 13.5px; }
+.bold { font-weight: 700 !important; }
+.w-full { width: 100%; }
+.strong-ink { font-weight: 700; color: #241f2e; }
+.muted-15 { margin: 0; color: #6f6880; font-size: 15px; }
+.row-wrap-10 { display: flex; gap: 10px; flex-wrap: wrap; }
+.row-center-10 { display: flex; align-items: center; gap: 10px; }
+.link-violet { color: #7b5cf0; font-weight: 700; text-decoration: none; }
+.checkbox { width: 18px; height: 18px; accent-color: #7b5cf0; cursor: pointer; }
+.check-label { font-size: 15px; cursor: pointer; }
+.btn-flex { flex: 1; min-height: 38px; font-size: 13.5px; }
+.logo-img { border-radius: 12px; object-fit: cover; display: block; }
+.logo-img-sm { border-radius: 10px; }
+.wordmark { font-family: "Bricolage Grotesque", system-ui, sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.01em; }
+.wordmark-sm { font-size: 18px; }
+.badge { border-radius: 999px; padding: 7px 15px; font-weight: 700; font-size: 13.5px; }
+.badge-amber { background: #fff1cc; color: #7a5300; }
+.badge-coral { background: #ffe3dc; color: #9c2f1a; }
+.badge-green { background: #dcf7ea; color: #0b6b52; }
+
+/* Sign-in and sign-up screens */
+.auth-shell { display: flex; min-height: 100dvh; flex-direction: column; }
+.auth-body { display: flex; flex: 1; min-height: 0; }
+.auth-hero-panel { flex: 1 1 46%; background: #7b5cf0; min-width: 0; color: #fff; padding: 44px; flex-direction: column; justify-content: space-between; }
+.auth-main { flex: 1 1 54%; display: flex; align-items: center; justify-content: center; padding: 40px 20px; min-width: 0; }
+.auth-card {
+  width: min(408px, 100%); background: #fff; border: 1px solid #f0e5d7; border-radius: 26px; padding: 30px;
+  box-shadow: 0 14px 40px rgba(36, 31, 46, 0.07); display: flex; flex-direction: column; gap: 16px;
+}
+.auth-title { font-size: 32px; font-weight: 800; font-family: "Bricolage Grotesque", system-ui, sans-serif; letter-spacing: -0.02em; }
+.auth-sub { margin: 8px 0 0; color: #6f6880; font-size: 15px; }
+.auth-foot { text-align: center; font-size: 13px; color: #6f6880; margin: 0; }
+.hero-title { font-size: clamp(38px, 4.4vw, 58px); font-weight: 800; max-width: 13em; font-family: "Bricolage Grotesque", system-ui, sans-serif; letter-spacing: -0.02em; line-height: 1.08; }
+.hero-lead { max-width: 30em; font-size: 17px; line-height: 1.55; color: #fff; margin: 18px 0 26px; }
+.hero-note { font-size: 13.5px; font-weight: 600; color: #fff; }
+.ta-right, .pocket-table th.ta-right { text-align: right; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.stack-tight { display: flex; flex-direction: column; gap: 14px; }
+.row-8 { display: flex; gap: 8px; }
+.row-center-12 { display: flex; align-items: center; gap: 12px; }
+.actions-end { display: flex; justify-content: flex-end; gap: 10px; }
+.page-h1 { font-size: 26px; font-weight: 800; }
+.page-sub { margin: 4px 0 0; color: #6f6880; font-size: 14px; }
+.sub-meta { font-size: 13px; color: #6f6880; margin-top: 2px; }
+.card-h { font-size: 17px; font-weight: 800; }
+.section-label {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+  color: #6f6880; margin-bottom: 12px;
+}
+.card.flush, body .card.flush { padding: 0; }
+.inp.filter-select { width: auto; min-height: 40px; padding: 8px 14px; font-size: 14px; }
+.pocket-table td.table-empty { text-align: center; color: #6f6880; padding: 32px 16px; }
+.pill { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 3px 10px; }
+.pill-danger { color: #9c3a22; background: #ffe3dc; }
+.pocket-table tr > td.entry-amount { font-weight: 700; }
+.pocket-table tr > td.amount-in { color: #0b6b52; }
+.crash-screen { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 460px; }
+.crash-screen p { margin: 0; }

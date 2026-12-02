@@ -36,46 +36,31 @@ const links = [
   },
 ]
 
-const navItemStyle = (isActive) => ({
-  display: 'flex', alignItems: 'center', gap: 11,
-  padding: '10px 14px', borderRadius: 999, border: 0,
-  background: isActive ? '#7b5cf0' : 'transparent',
-  color: isActive ? '#fff' : '#6f6880',
-  fontFamily: '"Bricolage Grotesque", system-ui',
-  fontWeight: 600, fontSize: 15.5, cursor: 'pointer',
-  boxShadow: isActive ? '0 6px 16px rgba(123,92,240,0.32)' : 'none',
-  textDecoration: 'none',
-  transition: 'all 0.15s',
-})
-
 export default function Sidebar() {
   const { user, logout } = useAuth()
 
   return (
     <aside className="side">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 12px 18px' }}>
-        <img src="/favicon.png" alt="Pocket" width="34" height="34" style={{ borderRadius: 12, objectFit: 'cover', display: 'block' }} />
-        <span>
+      <div className="side-brand">
+        <img src="/favicon.png" alt="Pocket" width="34" height="34" className="logo-img" />
+        <span className="side-label">
           <span style={{ display: 'block', fontFamily: '"Bricolage Grotesque"', fontWeight: 800, fontSize: 18, lineHeight: 1.1 }}>Pocket</span>
           <span style={{ display: 'block', fontSize: 12, color: '#6f6880', fontWeight: 700 }}>{user?.name}</span>
         </span>
       </div>
 
-      <nav style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+      <nav aria-label="Main" className="side-nav">
         {links.map(({ to, label, icon }) => (
-          <NavLink key={to} to={to} style={({ isActive }) => navItemStyle(isActive)}
-            onMouseEnter={e => { if (!e.currentTarget.style.background.includes('7b5cf0')) { e.currentTarget.style.background = '#f6f0ff'; e.currentTarget.style.color = '#241f2e'; } }}
-            onMouseLeave={e => { if (!e.currentTarget.style.background.includes('7b5cf0')) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#6f6880'; } }}
-          >
+          <NavLink key={to} to={to} title={label} className={({ isActive }) => `side-link${isActive ? ' active' : ''}`}>
             {icon}
-            {label}
+            <span className="side-label">{label}</span>
           </NavLink>
         ))}
       </nav>
 
-      <div style={{ padding: '12px 14px', borderTop: '1px solid #f0e5d7', marginTop: 8 }}>
-        <p style={{ fontSize: 12, color: '#6f6880', fontWeight: 700, margin: '0 0 8px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.email}</p>
-        <button onClick={logout} className="btn-signout" style={{ width: '100%', fontSize: 13 }}>
+      <div className="side-foot">
+        <p className="side-label" style={{ fontSize: 12, color: '#6f6880', fontWeight: 700, margin: '0 0 8px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.email}</p>
+        <button type="button" onClick={logout} className="btn-signout" style={{ width: '100%', fontSize: 13 }}>
           Sign out
         </button>
       </div>

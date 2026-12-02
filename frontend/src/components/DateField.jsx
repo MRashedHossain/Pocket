@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { fmtDate } from '../lib/format'
 
 // A real <input type="date"> (so iOS/Android show their native date picker and
 // the browser handles `required` validation) laid transparently over a display
@@ -8,22 +9,13 @@ import { useRef } from 'react'
 // On desktop, clicking the body of a date input doesn't open the calendar (only
 // the little indicator does), so we call showPicker() on click.
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-
-// "2026-08-23" -> "23 August 2026" (a bare DD-MM-YYYY reads ambiguously).
-export function isoToDisplay(iso) {
-  if (!iso) return ''
-  const [y, m, d] = iso.split('-')
-  if (!y || !m || !d) return ''
-  return `${Number(d)} ${MONTHS[Number(m) - 1] || m} ${y}`
-}
-
 export default function DateField({
-  value, onChange, required, id,
+  value, onChange, required, id, label = 'Date',
   className = '', style, placeholder = 'Select date',
 }) {
   const ref = useRef(null)
-  const display = isoToDisplay(value)
+  // "23 August 2026": a bare DD-MM-YYYY reads ambiguously.
+  const display = fmtDate(value)
 
   const openPicker = () => {
     const el = ref.current
@@ -32,6 +24,9 @@ export default function DateField({
   }
 
   return (
+    // The click only opens the calendar sooner; the real <input> inside is
+    // focusable and keyboard-operable on its own.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div className={`inp datefield ${className}`.trim()} style={style} onClick={openPicker}>
       <span className={display ? 'datefield-value' : 'datefield-placeholder'}>
         {display || placeholder}
@@ -44,7 +39,7 @@ export default function DateField({
         required={required}
         value={value || ''}
         onChange={e => onChange(e.target.value)}
-        aria-label="Date"
+        aria-label={label}
       />
     </div>
   )

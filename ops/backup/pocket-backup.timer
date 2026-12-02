@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Pocket database backup every night
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=15min
+# Catch up after the server was off at 02:30.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,22 +1,28 @@
 import { useEffect, useState } from 'react'
 import api from '../api/client'
 import PeriodPicker, { usePeriod } from '../components/PeriodPicker'
+import EntryModal from '../components/EntryModal'
+import TrendChart from '../components/TrendChart'
+import LoadError from '../components/LoadError'
+import { Link } from 'react-router-dom'
+import { useSettings } from '../contexts/SettingsContext'
+import { consumeAddExpensePopup } from '../landing'
+import { colorAt, DANGER } from '../lib/colors'
 
-const COLORS = ['#ff6a4d', '#7b5cf0', '#0fb3a3', '#f9a825', '#2f9bff', '#ff5fa2', '#7fc244']
-
-function fmt(n) { return '৳' + Math.round(n ?? 0).toLocaleString('en-US') }
 
 function StatCard({ label, value, sub, bg, ink, subColor }) {
   return (
     <div style={{ background: bg, borderRadius: 18, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <div style={{ fontSize: 10.5, fontWeight: 800, color: ink, letterSpacing: '0.06em', textTransform: 'uppercase', fontFamily: '"Bricolage Grotesque"' }}>{label}</div>
+      <div style={{ fontSize: 11, fontWeight: 800, color: ink, letterSpacing: '0.06em', textTransform: 'uppercase', fontFamily: '"Bricolage Grotesque"' }}>{label}</div>
       <div className="figure">{value}</div>
       <div style={{ fontSize: 12, color: subColor }}>{sub}</div>
     </div>
   )
 }
 
-function DonutChart({ segments, label, total }) {
+function DonutChart({ segments, label, total, fmt }) {
+  // Long names are truncated; hover shows the title, a tap shows it in full.
+  const [full, setFull] = useState(null)
   const r = 52, cx = 70, cy = 70, circ = 2 * Math.PI * r
   let offset = 0
   const segs = (segments || []).map(s => {
@@ -39,15 +45,16 @@ function DonutChart({ segments, label, total }) {
           </g>
         </svg>
         <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
-          <div style={{ fontSize: 9, fontWeight: 800, color: '#6f6880', letterSpacing: '0.08em', textTransform: 'uppercase' }}>{label}</div>
+          <div style={{ fontSize: 11, fontWeight: 800, color: '#6f6880', letterSpacing: '0.08em', textTransform: 'uppercase' }}>{label}</div>
           <div className="tnum" style={{ fontFamily: '"Bricolage Grotesque"', fontWeight: 800, fontSize: 16, letterSpacing: '-0.03em' }}>{fmt(total)}</div>
         </div>
       </div>
       <div style={{ flex: '1 1 0', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
         {segs.map((s, i) => (
-          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-            <span style={{ width: 9, height: 9, flex: 'none', borderRadius: 3, background: s.color }} />
-            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>{s.category}</span>
+          <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13 }}>
+            <span style={{ width: 9, height: 9, flex: 'none', borderRadius: 3, background: s.color, marginTop: 6 }} />
+            <button type="button" className={`legend-name${full === i ? ' full' : ''}`} title={s.category}
+              onClick={() => setFull(f => (f === i ? null : i))}>{s.category}</button>
             <span className="tnum" style={{ fontWeight: 700, flexShrink: 0 }}>{fmt(s.amount)}</span>
             <span className="tnum" style={{ width: 34, textAlign: 'right', color: '#6f6880', fontSize: 12, flexShrink: 0 }}>{s.pct}%</span>
           </div>
@@ -60,24 +67,50 @@ function DonutChart({ segments, label, total }) {
 export default function Dashboard() {
   const [data, setData] = useState(null)
   const period = usePeriod()
+  const [addOpen, setAddOpen] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [loadError, setLoadError] = useState(false)
+  const [trend, setTrend] = useState(null)
+  const { settings, loaded, money: fmt } = useSettings()
+
+  // Loading or reloading the homepage greets the user with the Add expense
+  // popup, unless they turned that off in Settings. Waits for settings so the
+  // popup doesn't flash open and shut; the landing flag is consumed either way.
+  useEffect(() => {
+    if (!loaded) return
+    if (consumeAddExpensePopup() && settings.autoOpenAddExpense !== false) setAddOpen(true)
+  }, [loaded]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     // Keep the previous numbers on screen while the new window loads — blanking
     // to a spinner on every month/day change felt slower than it was.
     let alive = true
-    api.get(`/dashboard?${period.query}`).then(r => { if (alive) setData(r.data) }).catch(() => {})
+    api.get(`/dashboard?${period.query}`)
+      .then(r => { if (alive) { setData(r.data); setLoadError(false) } })
+      .catch(() => { if (alive) setLoadError(true) })
     return () => { alive = false }
-  }, [period.query])
+  }, [period.query, reloadKey])
+
+  useEffect(() => {
+    if (!loaded || !settings.showTrend) return
+    let alive = true
+    api.get('/dashboard/trend').then(r => { if (alive) setTrend(r.data.points) }).catch(() => {})
+    return () => { alive = false }
+  }, [loaded, settings.showTrend, reloadKey])
 
   const isDay = period.isDay
   const monthLabel = data?.label || period.label
   const shortMonth = period.shortLabel
 
-  const expSegs = (data?.expenseByCategory || []).map((c, i) => ({ ...c, color: COLORS[i % COLORS.length] }))
-  const incSegs = (data?.incomeByCategory || []).map((c, i) => ({ ...c, color: COLORS[i % COLORS.length] }))
+  const expSegs = (data?.expenseByCategory || []).map((c, i) => ({ ...c, color: colorAt(i) }))
+  const incSegs = (data?.incomeByCategory || []).map((c, i) => ({ ...c, color: colorAt(i) }))
 
   return (
     <>
+      {addOpen && (
+        <EntryModal kind="expense" onClose={() => setAddOpen(false)}
+          onSaved={() => { setAddOpen(false); setReloadKey(k => k + 1) }} />
+      )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <h1 style={{ fontSize: 24, fontWeight: 800 }}>Dashboard</h1>
@@ -86,8 +119,10 @@ export default function Dashboard() {
         <PeriodPicker period={period} />
       </div>
 
-      {!data ? (
-        <p style={{ color: '#6f6880' }}>Loading…</p>
+      {loadError && !data ? (
+        <LoadError what="your dashboard" onRetry={() => setReloadKey(k => k + 1)} />
+      ) : !data ? (
+        <p className="muted">Loading…</p>
       ) : (
         <>
           <div className="stat-grid">
@@ -98,46 +133,56 @@ export default function Dashboard() {
           </div>
 
           <div className="section-grid-2">
-            <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <section className="card stack-tight">
               <div>
-                <h3 style={{ fontSize: 17, fontWeight: 800 }}>Where it went</h3>
-                <div style={{ fontSize: 13, color: '#6f6880', marginTop: 2 }}>{monthLabel} · by category</div>
+                <h3 className="card-h">Where it went</h3>
+                <div className="sub-meta">{monthLabel} · by category</div>
               </div>
               {expSegs.length === 0
-                ? <p style={{ color: '#6f6880', fontSize: 14 }}>No expenses {isDay ? 'that day' : 'this month'}</p>
-                : <DonutChart segments={expSegs} label="Spent" total={data.monthExpense} />
+                ? <p className="muted text-sm">No expenses {isDay ? 'that day' : 'this month'}</p>
+                : <DonutChart fmt={fmt} segments={expSegs} label="Spent" total={data.monthExpense} />
               }
             </section>
 
-            <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <section className="card stack-tight">
               <div>
-                <h3 style={{ fontSize: 17, fontWeight: 800 }}>Where it came from</h3>
-                <div style={{ fontSize: 13, color: '#6f6880', marginTop: 2 }}>{monthLabel} · by source</div>
+                <h3 className="card-h">Where it came from</h3>
+                <div className="sub-meta">{monthLabel} · by source</div>
               </div>
               {incSegs.length === 0
-                ? <p style={{ color: '#6f6880', fontSize: 14 }}>No income {isDay ? 'that day' : 'this month'}</p>
-                : <DonutChart segments={incSegs} label="Earned" total={data.monthIncome} />
+                ? <p className="muted text-sm">No income {isDay ? 'that day' : 'this month'}</p>
+                : <DonutChart fmt={fmt} segments={incSegs} label="Earned" total={data.monthIncome} />
               }
             </section>
           </div>
 
-          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {settings.showTrend && trend && trend.some(p => p.income || p.expense) && (
+            <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div>
+                <h3 className="card-h">Last 6 months</h3>
+                <div className="sub-meta">Income vs expense</div>
+              </div>
+              <TrendChart points={trend} money={fmt} />
+            </section>
+          )}
+
+          <section className="card stack-tight">
             <div>
-              <h3 style={{ fontSize: 17, fontWeight: 800 }}>Budget check</h3>
-              <div style={{ fontSize: 13, color: '#6f6880', marginTop: 2 }}>{monthLabel}</div>
+              <h3 className="card-h">Budget check</h3>
+              <div className="sub-meta">{monthLabel}</div>
             </div>
             {(data.budgets || []).length === 0 ? (
-              <p style={{ color: '#6f6880', fontSize: 14 }}>No budgets set for this month</p>
+              <p className="muted text-sm">No budgets set for this month</p>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="stack-tight">
                 {data.budgets.map((b, i) => {
                   const pct = b.limit > 0 ? Math.min((b.spent / b.limit) * 100, 100) : 0
-                  const color = b.overLimit ? '#ff6a4d' : COLORS[i % COLORS.length]
+                  const color = b.overLimit ? DANGER : colorAt(i)
                   return (
                     <div key={b.category}>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 9, fontSize: 13, marginBottom: 6 }}>
                         <span style={{ fontWeight: 700, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.category}</span>
-                        <span className="tnum" style={{ color: '#6f6880' }}>{fmt(b.spent)} / {fmt(b.limit)}</span>
+                        <span className="tnum muted">{fmt(b.spent)} / {fmt(b.limit)}</span>
                         {b.overLimit && <span style={{ fontSize: 11, fontWeight: 700, color: '#9c3a22', background: '#ffe3dc', borderRadius: 999, padding: '2px 8px' }}>over</span>}
                       </div>
                       <div style={{ height: 8, background: '#f0e5d7', borderRadius: 999, overflow: 'hidden' }}>
@@ -151,7 +196,10 @@ export default function Dashboard() {
           </section>
 
           <section className="card">
-            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#6f6880', marginBottom: 14 }}>Debts snapshot</div>
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 14 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#6f6880' }}>Debts snapshot</div>
+              <Link to="/debts" style={{ fontSize: 13, fontWeight: 700 }}>View IOUs →</Link>
+            </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
               {[
                 { label: 'Lent out', value: fmt(data.debts?.lent), color: '#0b6b52' },
@@ -159,7 +207,7 @@ export default function Dashboard() {
                 { label: 'Net', value: (data.debts?.net < 0 ? '−' : '') + fmt(Math.abs(data.debts?.net ?? 0)), color: (data.debts?.net ?? 0) >= 0 ? '#0b6b52' : '#9c3a22' },
               ].map(({ label, value, color }) => (
                 <div key={label}>
-                  <div style={{ fontSize: 10.5, fontWeight: 800, color: '#6f6880', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 4, fontFamily: '"Bricolage Grotesque"' }}>{label}</div>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: '#6f6880', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 4, fontFamily: '"Bricolage Grotesque"' }}>{label}</div>
                   <div className="figure" style={{ fontSize: 20, color }}>{value}</div>
                 </div>
               ))}
